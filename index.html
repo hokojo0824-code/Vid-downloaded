@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="반복재생">
+<meta name="theme-color" content="#111318">
+<title>반복 플레이어</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #111318; --panel: #1b1e25; --panel2: #242833; --text: #eceef3;
+    --muted: #9aa0ad; --accent: #4f8cff; --accent-text: #fff; --danger: #ff5d5d;
+    --line: #2d3240;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .app { display: grid; grid-template-columns: 1fr 340px; gap: 16px; height: 100%; padding: 16px; }
+  @media (max-width: 820px), (orientation: portrait) {
+    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
+  }
+  .stage { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .video-wrap { background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16/9;
+    display: flex; align-items: center; justify-content: center; }
+  video { width: 100%; height: 100%; background: #000; }
+  .empty { color: var(--muted); text-align: center; padding: 24px; }
+  .now { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.4em; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+  button:active { transform: scale(.97); }
+  button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button.danger { color: var(--danger); }
+  .group { display: flex; gap: 6px; align-items: center; background: var(--panel); padding: 6px; border-radius: 12px; }
+  .label { color: var(--muted); font-size: 13px; padding: 0 4px; }
+  .side { background: var(--panel); border-radius: 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .side-head { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); align-items: center; }
+  .side-head h2 { font-size: 16px; margin: 0; flex: 1; }
+  .list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
+  .item { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-radius: 10px; }
+  .item.cur { background: var(--panel2); outline: 1px solid var(--accent); }
+  .item .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; padding: 8px 0; }
+  .item .idx { color: var(--muted); width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
+  .item button { min-height: 38px; min-width: 38px; padding: 4px 8px; }
+  .foot { padding: 10px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000c; color: #fff;
+    padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="stage">
+    <div class="video-wrap" id="wrap">
+      <div class="empty" id="empty">오른쪽(또는 아래)의 <b>＋ 영상 추가</b>를 눌러<br>아이패드에 있는 영상을 고르세요.</div>
+      <video id="v" playsinline controls hidden></video>
+    </div>
+    <div class="now" id="now"></div>
+    <div class="controls">
+      <div class="group">
+        <button id="prev" title="이전">⏮</button>
+        <button id="play" title="재생/일시정지">▶︎</button>
+        <button id="next" title="다음">⏭</button>
+      </div>
+      <div class="group">
+        <span class="label">반복</span>
+        <button id="repAll" class="on">전체</button>
+        <button id="repOne">한 개</button>
+        <button id="shuffle">셔플</button>
+      </div>
+      <div class="group">
+        <span class="label">구간</span>
+        <button id="setA">A</button>
+        <button id="setB">B</button>
+        <button id="clearAB">해제</button>
+      </div>
+      <div class="group">
+        <span class="label">속도</span>
+        <select id="rate">
+          <option>0.5</option><option>0.75</option><option selected>1</option>
+          <option>1.25</option><option>1.5</option><option>2</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="side-head">
+      <h2>플레이리스트</h2>
+      <button class="primary" id="add">＋ 영상 추가</button>
+      <input type="file" id="file" accept="video/*" multiple>
+    </div>
+    <ul class="list" id="list"></ul>
+    <div class="foot" id="foot"></div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const v = $('v');
+  const state = {
+    items: [],          // {id, name, blob, url}
+    cur: -1,
+    repeat: 'all',      // 'all' | 'one'
+    shuffle: false,
+    order: [],          // play order (indexes into items) when shuffling
+    a: null, b: null,
+  };
+
+  // ---------- IndexedDB (videos stored on device, survives app restarts) ----------
+  const DB = 'loop-player', STORE = 'videos', META = 'meta';
+  let db = null;
+  function openDB() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => {
+        r.result.createObjectStore(STORE, { keyPath: 'id' });
+        r.result.createObjectStore(META);
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  function tx(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = db.transaction(store, mode);
+      const out = fn(t.objectStore(store));
+      t.oncomplete = () => res(out && out.result);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  }
+  const dbPut = rec => tx(STORE, 'readwrite', s => s.put(rec));
+  const dbDel = id => tx(STORE, 'readwrite', s => s.delete(id));
+  const dbAll = () => tx(STORE, 'readonly', s => s.getAll());
+  const metaPut = (k, val) => tx(META, 'readwrite', s => s.put(val, k));
+  const metaGet = k => tx(META, 'readonly', s => s.get(k));
+
+  function saveOrder() {
+    if (db) metaPut('order', state.items.map(i => i.id)).catch(() => {});
+  }
+  function saveSettings() {
+    try {
+      localStorage.setItem('lp-settings', JSON.stringify({
+        repeat: state.repeat, shuffle: state.shuffle, rate: v.playbackRate,
+      }));
+    } catch (e) {}
+  }
+
+  // ---------- UI helpers ----------
+  let toastT;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800);
+  }
+  const fmt = s => {
+    s = Math.max(0, Math.floor(s)); const m = Math.floor(s / 60);
+    return m + ':' + String(s % 60).padStart(2, '0');
+  };
+  const fmtSize = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'GB' : n >= 1e7 ? (n / 1e6).toFixed(0) + 'MB' : (n / 1e6).toFixed(1) + 'MB';
+
+  function render() {
+    const list = $('list'); list.innerHTML = '';
+    state.items.forEach((it, i) => {
+      const li = document.createElement('li');
+      li.className = 'item' + (i === state.cur ? ' cur' : '');
+      li.innerHTML = `<span class="idx">${i + 1}</span><span class="name"></span>
+        <button data-a="up" title="위로">↑</button><button data-a="down" title="아래로">↓</button>
+        <button data-a="del" class="danger" title="삭제">✕</button>`;
+      li.querySelector('.name').textContent = it.name;
+      li.querySelector('.name').onclick = () => playIndex(i);
+      li.querySelectorAll('button').forEach(b => b.onclick = () => act(b.dataset.a, i));
+      list.appendChild(li);
+    });
+    const total = state.items.reduce((s, i) => s + (i.blob ? i.blob.size : 0), 0);
+    $('foot').textContent = state.items.length
+      ? `${state.items.length}개 · ${fmtSize(total)} · 기기에 저장됨 (오프라인 재생 가능)`
+      : '영상은 이 아이패드 안에만 저장돼요. 인터넷 없이도 재생됩니다.';
+    $('repAll').classList.toggle('on', state.repeat === 'all');
+    $('repOne').classList.toggle('on', state.repeat === 'one');
+    $('shuffle').classList.toggle('on', state.shuffle);
+    $('setA').textContent = state.a == null ? 'A' : 'A ' + fmt(state.a);
+    $('setB').textContent = state.b == null ? 'B' : 'B ' + fmt(state.b);
+    $('setA').classList.toggle('on', state.a != null);
+    $('setB').classList.toggle('on', state.b != null);
+    const has = state.items.length > 0;
+    v.hidden = !has; $('empty').hidden = has;
+    $('now').textContent = state.cur >= 0 && state.items[state.cur] ? '▶ ' + state.items[state.cur].name : '';
+  }
+
+  async function act(a, i) {
+    const its = state.items;
+    if (a === 'up' && i > 0) { swap(i, i - 1); }
+    else if (a === 'down' && i < its.length - 1) { swap(i, i + 1); }
+    else if (a === 'del') {
+      if (!confirm(`"${its[i].name}"을(를) 삭제할까요?`)) return;
+      const [gone] = its.splice(i, 1);
+      if (gone.url) URL.revokeObjectURL(gone.url);
+      if (db) dbDel(gone.id).catch(() => {});
+      if (i === state.cur) {
+        state.cur = -1; v.removeAttribute('src'); v.load();
+        if (its.length) playIndex(Math.min(i, its.length - 1));
+      } else if (i < state.cur) state.cur--;
+    }
+    buildOrder(); saveOrder(); render();
+  }
+  function swap(i, j) {
+    const its = state.items; [its[i], its[j]] = [its[j], its[i]];
+    if (state.cur === i) state.cur = j; else if (state.cur === j) state.cur = i;
+  }
+
+  // ---------- playback ----------
+  function buildOrder() {
+    const n = state.items.length;
+    state.order = [...Array(n).keys()];
+    if (state.shuffle) {
+      for (let i = n - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.order[i], state.order[j]] = [state.order[j], state.order[i]];
+      }
+    }
+  }
+  function urlFor(it) {
+    if (!it.url) it.url = URL.createObjectURL(it.blob);
+    return it.url;
+  }
+  function playIndex(i, autoplay = true) {
+    const it = state.items[i]; if (!it) return;
+    state.cur = i; state.a = state.b = null;
+    v.src = urlFor(it);
+    v.playbackRate = parseFloat($('rate').value);
+    if (autoplay) v.play().catch(() => {});
+    try { localStorage.setItem('lp-cur', it.id); } catch (e) {}
+    render();
+  }
+  function step(dir) {
+    const n = state.items.length; if (!n) return;
+    if (state.cur < 0) return playIndex(state.order[0] ?? 0);
+    let pos = state.order.indexOf(state.cur);
+    pos = (pos + dir + n) % n;
+    if (dir > 0 && pos === 0 && state.shuffle) { buildOrder(); }
+    playIndex(state.order[pos]);
+  }
+
+  v.addEventListener('ended', () => {
+    if (state.repeat === 'one' || state.items.length === 1) { v.currentTime = state.a ?? 0; v.play(); }
+    else step(1);
+  });
+  v.addEventListener('timeupdate', () => {
+    if (state.a != null && state.b != null && v.currentTime >= state.b) v.currentTime = state.a;
+  });
+  v.addEventListener('play', () => $('play').textContent = '⏸');
+  v.addEventListener('pause', () => $('play').textContent = '▶︎');
+  v.addEventListener('ratechange', saveSettings);
+  v.addEventListener('error', () => {
+    if (state.cur >= 0) toast('이 영상은 재생할 수 없는 형식이에요');
+  });
+
+  $('play').onclick = () => {
+    if (state.cur < 0) return step(1);
+    v.paused ? v.play() : v.pause();
+  };
+  $('prev').onclick = () => (v.currentTime > 3 ? (v.currentTime = 0) : step(-1));
+  $('next').onclick = () => step(1);
+  $('repAll').onclick = () => { state.repeat = 'all'; saveSettings(); render(); toast('전체 반복'); };
+  $('repOne').onclick = () => { state.repeat = 'one'; saveSettings(); render(); toast('한 개 반복'); };
+  $('shuffle').onclick = () => {
+    state.shuffle = !state.shuffle; buildOrder(); saveSettings(); render();
+    toast(state.shuffle ? '셔플 켜짐' : '셔플 꺼짐');
+  };
+  $('setA').onclick = () => {
+    if (state.cur < 0) return;
+    state.a = v.currentTime;
+    if (state.b != null && state.b <= state.a) state.b = null;
+    render(); toast('A 지점: ' + fmt(state.a));
+  };
+  $('setB').onclick = () => {
+    if (state.cur < 0) return;
+    if (state.a == null) { state.a = 0; }
+    if (v.currentTime <= state.a) return toast('B는 A보다 뒤여야 해요');
+    state.b = v.currentTime; v.currentTime = state.a;
+    render(); toast(`구간 반복 ${fmt(state.a)} ~ ${fmt(state.b)}`);
+  };
+  $('clearAB').onclick = () => { state.a = state.b = null; render(); toast('구간 반복 해제'); };
+  $('rate').onchange = e => { v.playbackRate = parseFloat(e.target.value); };
+
+  // ---------- adding files ----------
+  $('add').onclick = () => $('file').click();
+  $('file').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    if (!files.length) return;
+    files.sort((x, y) => x.name.localeCompare(y.name, 'ko', { numeric: true }));
+    let saved = 0, failed = 0;
+    toast(`${files.length}개 추가 중…`);
+    for (const f of files) {
+      const it = { id: Date.now().toString(36) + Math.random().toString(36).slice(2), name: f.name.replace(/\.[^.]+$/, ''), blob: f };
+      state.items.push(it);
+      if (db) {
+        try { await dbPut({ id: it.id, name: it.name, blob: f }); saved++; }
+        catch (err) { failed++; }
+      }
+    }
+    buildOrder(); saveOrder(); render();
+    if (failed) toast(`${failed}개는 저장 공간 부족으로 기기에 저장되지 못했어요 (이번 실행에서만 재생)`);
+    else toast(`${files.length}개 추가됨`);
+    if (state.cur < 0) playIndex(state.order[0] ?? 0, false);
+  };
+
+  // ---------- startup ----------
+  async function init() {
+    try {
+      const s = JSON.parse(localStorage.getItem('lp-settings') || '{}');
+      if (s.repeat) state.repeat = s.repeat;
+      if (s.shuffle) state.shuffle = true;
+      if (s.rate) $('rate').value = String(s.rate);
+    } catch (e) {}
+    try {
+      db = await openDB();
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      const recs = await dbAll();
+      const order = (await metaGet('order')) || [];
+      recs.sort((a, b) => {
+        const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
+        return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
+      });
+      state.items = recs.map(r => ({ id: r.id, name: r.name, blob: r.blob }));
+    } catch (e) {
+      db = null; toast('기기 저장소를 쓸 수 없어요. 영상은 이번 실행에서만 유지돼요.');
+    }
+    buildOrder(); render();
+    if (state.items.length) {
+      let last = null; try { last = localStorage.getItem('lp-cur'); } catch (e) {}
+      const i = state.items.findIndex(x => x.id === last);
+      playIndex(i >= 0 ? i : state.order[0], false);
+    }
+  }
+  init();
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+})();
+</script>
+</body>
+</html>
