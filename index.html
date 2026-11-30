@@ -41,6 +41,7 @@
   button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
   button.danger { color: var(--danger); }
+  button:disabled { opacity: .4; cursor: default; }
   .group { display: flex; gap: 6px; align-items: center; background: var(--panel); padding: 6px; border-radius: 12px; }
   .label { color: var(--muted); font-size: 13px; padding: 0 4px; }
   .side { background: var(--panel); border-radius: 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -70,9 +71,26 @@
   .sheet h3 { margin: 4px 4px 6px; font-size: 16px; word-break: break-all; }
   .sheet button { width: 100%; text-align: left; }
   .sheet button.cancel { text-align: center; margin-top: 4px; background: transparent; }
+  /* lock screen */
+  body.booting .app { visibility: hidden; }
+  .lock { position: fixed; inset: 0; background: var(--bg); z-index: 30; display: flex; align-items: center;
+    justify-content: center; padding: 16px; }
+  .lock[hidden] { display: none; }
+  .lock-box { width: 100%; max-width: 340px; text-align: center; display: flex; flex-direction: column; gap: 12px; }
+  .lock-icon { font-size: 44px; }
+  .lock-box h3 { margin: 0; font-size: 19px; }
+  .lock-msg { margin: 0; min-height: 1.4em; color: var(--muted); font-size: 14px; }
+  .lock-msg.err { color: var(--danger); }
+  .lock-box form { display: flex; gap: 8px; }
+  .lock-box input { flex: 1; min-width: 0; font: inherit; font-size: 20px; letter-spacing: 4px; text-align: center;
+    color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .lock-links { display: flex; justify-content: center; gap: 8px; }
+  .lock-links button { background: transparent; border: none; color: var(--muted); font-size: 14px; }
+  .locked-folder { text-align: center; padding: 36px 12px; color: var(--muted); display: flex; flex-direction: column;
+    align-items: center; gap: 12px; }
 </style>
 </head>
-<body>
+<body class="booting">
 <div class="app">
   <section class="stage">
     <div class="video-wrap">
@@ -112,6 +130,7 @@
     <div class="side-head">
       <select id="folderSel" aria-label="폴더"></select>
       <button id="folderMenu" title="폴더 관리">📁 ⋯</button>
+      <button id="appLockBtn" title="앱 잠금">🔒</button>
     </div>
     <ul class="list" id="list"></ul>
     <div class="side-actions">
@@ -124,6 +143,21 @@
 </div>
 <div class="sheet-bg" id="sheetBg" hidden><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
+<div class="lock" id="lock" hidden>
+  <div class="lock-box">
+    <div class="lock-icon">🔒</div>
+    <h3 id="lockTitle"></h3>
+    <p class="lock-msg" id="lockMsg"></p>
+    <form id="lockForm">
+      <input id="lockInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="비밀번호">
+      <button class="primary" type="submit">확인</button>
+    </form>
+    <div class="lock-links">
+      <button type="button" id="lockCancel">취소</button>
+      <button type="button" id="lockForgot">비밀번호를 잊었어요</button>
+    </div>
+  </div>
+</div>
 
 <script>
 (() => {
@@ -140,9 +174,13 @@
     shuffle: false,
     order: [],           // play order of video ids in the playing folder
     a: null, b: null,
+    appLock: null,       // {salt, hash} or null
+    unlocked: new Set(), // folder ids unlocked until the app is left
+    picking: false,      // file picker open (don't relock while choosing files)
   };
   const folder = id => state.folders.find(f => f.id === id);
   const viewF = () => folder(state.view);
+  const isLocked = f => !!(f && f.lock && !state.unlocked.has(f.id));
 
   // ---------- IndexedDB (videos stored on device, survives app restarts) ----------
   const DB = 'loop-player', STORE = 'videos', META = 'meta';
@@ -175,7 +213,7 @@
 
   const saveVideo = it => db ? dbPut({ id: it.id, name: it.name, blob: it.blob }) : Promise.resolve();
   function saveFolders() {
-    if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items] }))).catch(() => {});
+    if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items], lock: f.lock || null }))).catch(() => {});
   }
   function saveSettings() {
     try {
@@ -223,23 +261,155 @@
     return t;
   }
 
+  // ---------- passwords (only a salted PBKDF2 hash is stored) ----------
+  const enc = new TextEncoder();
+  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function hashPw(pw, saltB64) {
+    const salt = saltB64 ? unb64(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+    const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 150000 }, key, 256);
+    return { salt: b64(salt), hash: b64(bits) };
+  }
+  const checkPw = async (pw, lock) => (await hashPw(pw, lock.salt)).hash === lock.hash;
+  const saveSecurity = () => db ? metaPut('security', { app: state.appLock }).catch(() => {}) : null;
+
+  // Full-screen password prompt. verify(pw) returns true or an error message. Resolves pw or null.
+  function askSecret({ title, msg = '', cancel = true, forgot = null, verify = null }) {
+    return new Promise(resolve => {
+      const box = $('lock'), inp = $('lockInput'), m = $('lockMsg');
+      $('lockTitle').textContent = title; m.textContent = msg; m.classList.remove('err');
+      inp.value = '';
+      $('lockCancel').hidden = !cancel; $('lockForgot').hidden = !forgot;
+      box.hidden = false; setTimeout(() => inp.focus(), 50);
+      let busy = false;
+      const done = val => {
+        box.hidden = true; inp.blur();
+        $('lockForm').onsubmit = $('lockCancel').onclick = $('lockForgot').onclick = null;
+        resolve(val);
+      };
+      $('lockForm').onsubmit = async e => {
+        e.preventDefault(); const pw = inp.value;
+        if (!pw || busy) return;
+        busy = true;
+        const r = verify ? await verify(pw) : true;
+        busy = false;
+        if (r === true) return done(pw);
+        m.textContent = r || '비밀번호가 틀렸어요'; m.classList.add('err');
+        inp.value = ''; inp.focus();
+      };
+      $('lockCancel').onclick = () => done(null);
+      if (forgot) $('lockForgot').onclick = () => { done(null); forgot(); };
+    });
+  }
+  async function newSecret(what) {
+    const p1 = await askSecret({ title: `${what} 새 비밀번호`, msg: '4자 이상 (숫자나 문자)',
+      verify: pw => pw.length >= 4 || '4자 이상 입력해 주세요' });
+    if (!p1) return null;
+    const p2 = await askSecret({ title: '한 번 더 입력해 주세요', verify: pw => pw === p1 || '처음 입력한 것과 달라요' });
+    if (!p2) return null;
+    return hashPw(p1);
+  }
+  const confirmCurrent = (title, lock) => askSecret({ title, msg: '현재 비밀번호를 입력해 주세요',
+    verify: async pw => (await checkPw(pw, lock)) || '비밀번호가 틀렸어요' });
+
+  // app lock
+  async function showAppLock() {
+    if (!state.appLock) return;
+    v.pause();
+    await askSecret({ title: '반복 플레이어', msg: '비밀번호를 입력해 주세요', cancel: false, forgot: forgotApp,
+      verify: async pw => (await checkPw(pw, state.appLock)) || '비밀번호가 틀렸어요' });
+  }
+  function forgotApp() {
+    if (confirm('비밀번호를 찾을 방법은 없어요.\n앱에 저장된 영상과 폴더를 모두 지우고 처음 상태로 초기화할까요?')
+      && confirm('정말로 전부 지울까요? 되돌릴 수 없어요.')) return wipeAll();
+    showAppLock();
+  }
+  function wipeAll() {
+    try { localStorage.clear(); } catch (e) {}
+    if (db) db.close();
+    const r = indexedDB.deleteDatabase(DB);
+    r.onsuccess = r.onerror = r.onblocked = () => location.reload();
+  }
+  $('appLockBtn').onclick = () => {
+    if (!state.appLock) {
+      return sheet('앱 잠금', [{ label: '🔒 앱 비밀번호 설정', run: async () => {
+        const l = await newSecret('앱'); if (!l) return;
+        state.appLock = l; saveSecurity(); toast('앱 비밀번호를 설정했어요');
+      } }]);
+    }
+    sheet('앱 잠금 (켜짐)', [
+      { label: '🔒 지금 잠그기', run: () => relock() },
+      { label: '🔑 앱 비밀번호 변경', run: async () => {
+          if (!await confirmCurrent('앱 비밀번호 변경', state.appLock)) return;
+          const l = await newSecret('앱'); if (!l) return;
+          state.appLock = l; saveSecurity(); toast('앱 비밀번호를 바꿨어요');
+        } },
+      { label: '🔓 앱 비밀번호 해제', danger: true, run: async () => {
+          if (!await confirmCurrent('앱 비밀번호 해제', state.appLock)) return;
+          state.appLock = null; saveSecurity(); toast('앱 비밀번호를 해제했어요');
+        } },
+    ]);
+  };
+
+  // folder lock
+  async function unlockFolder(f) {
+    if (!isLocked(f)) return true;
+    const ok = await askSecret({ title: `🔒 ${f.name}`, msg: '폴더 비밀번호를 입력해 주세요', forgot: () => forgotFolder(f),
+      verify: async pw => (await checkPw(pw, f.lock)) || '비밀번호가 틀렸어요' });
+    if (!ok) return false;
+    state.unlocked.add(f.id); render();
+    return true;
+  }
+  function forgotFolder(f) {
+    if (!confirm(`비밀번호를 찾을 방법은 없어요.\n"${f.name}" 폴더와 안의 영상 ${f.items.length}개를 삭제하면 다시 쓸 수 있어요. 삭제할까요?`)) return;
+    removeVideos([...f.items]);
+    state.folders = state.folders.filter(x => x !== f);
+    if (!state.folders.length) state.folders.push({ id: uid(), name: '기본 폴더', items: [] });
+    if (state.playing === f.id) state.playing = null;
+    state.view = state.folders[0].id;
+    saveFolders(); saveSettings(); render(); toast('폴더를 삭제했어요');
+  }
+  function stopPlayback() {
+    v.pause(); v.removeAttribute('src'); v.load(); $('play').textContent = '▶︎';
+    state.curId = null; state.playing = null; state.order = []; state.a = state.b = null;
+  }
+  // Lock everything again (called when the app goes to the background)
+  function relock() {
+    state.unlocked.clear();
+    if (folder(state.playing)?.lock) stopPlayback();
+    closeSheet(); render();
+    if (state.appLock) showAppLock();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && !state.picking) relock();
+    if (document.visibilityState === 'visible') state.picking = false;
+  });
+
   // ---------- render ----------
   function render() {
     const sel = $('folderSel'); sel.innerHTML = '';
     for (const f of state.folders) {
       const o = document.createElement('option');
       o.value = f.id;
-      o.textContent = `${f.id === state.playing ? '▶ ' : ''}${f.name} (${f.items.length})`;
+      o.textContent = isLocked(f) ? `🔒 ${f.name}`
+        : `${f.id === state.playing ? '▶ ' : ''}${f.lock ? '🔓 ' : ''}${f.name} (${f.items.length})`;
       sel.appendChild(o);
     }
     sel.value = state.view;
 
     const f = viewF();
     const list = $('list'); list.innerHTML = '';
-    if (!f.items.length) {
+    const locked = isLocked(f);
+    $('add').disabled = $('playFolder').disabled = locked;
+    $('appLockBtn').textContent = state.appLock ? '🔒' : '🔓';
+    if (locked) {
+      list.innerHTML = '<li class="locked-folder"><div style="font-size:36px">🔒</div><div>잠긴 폴더예요</div><button class="primary" id="unlockBtn">비밀번호 입력</button></li>';
+      $('unlockBtn').onclick = () => unlockFolder(f);
+    } else if (!f.items.length) {
       list.innerHTML = '<li class="list-empty">이 폴더는 비어 있어요.<br>아래 <b>＋ 영상 추가</b>로 넣거나, 다른 폴더의 영상을 ⋯ → 폴더 이동으로 옮겨 오세요.</li>';
     }
-    f.items.forEach((id, i) => {
+    if (!locked) f.items.forEach((id, i) => {
       const it = state.videos.get(id); if (!it) return;
       const li = document.createElement('li');
       li.className = 'item' + (id === state.curId ? ' cur' : '');
@@ -265,6 +435,7 @@
     $('setB').classList.toggle('on', state.b != null);
     const cur = state.curId && state.videos.get(state.curId);
     v.hidden = !cur; $('empty').hidden = !!cur;
+    $('empty').innerHTML = state.videos.size ? '목록에서 영상을 눌러 재생하세요.' : '<b>＋ 영상 추가</b>를 눌러<br>아이패드에 있는 영상을 고르세요.';
     const now = $('now'); now.textContent = '';
     if (cur) {
       now.textContent = '▶ ' + cur.name + ' ';
@@ -299,7 +470,7 @@
   function moveVideo(id) {
     const src = viewF();
     sheet('어느 폴더로 옮길까요?', state.folders.filter(f => f.id !== src.id).map(dst => ({
-      label: '📁 ' + dst.name,
+      label: (dst.lock ? '🔒 ' : '📁 ') + dst.name,
       run: () => {
         src.items = src.items.filter(x => x !== id);
         dst.items.push(id);
@@ -339,11 +510,43 @@
   }
 
   // ---------- folder actions ----------
-  $('folderSel').onchange = e => { state.view = e.target.value; saveSettings(); render(); };
+  $('folderSel').onchange = e => {
+    state.view = e.target.value; saveSettings(); render();
+    if (isLocked(viewF())) unlockFolder(viewF());
+  };
   $('folderMenu').onclick = () => {
     const f = viewF();
+    if (isLocked(f)) {
+      return sheet(`🔒 ${f.name}`, [
+        { label: '🔓 비밀번호 입력해서 열기', run: () => unlockFolder(f) },
+        { label: '➕ 새 폴더 만들기', run: newFolder },
+      ]);
+    }
+    const lockOpts = !f.lock
+      ? [{ label: '🔒 이 폴더에 비밀번호 걸기', run: async () => {
+          const l = await newSecret('폴더'); if (!l) return;
+          f.lock = l; state.unlocked.add(f.id); saveFolders(); render();
+          toast('폴더 비밀번호를 설정했어요. 앱을 나가면 잠겨요');
+        } }]
+      : [
+          { label: '🔒 지금 잠그기', run: () => {
+              state.unlocked.delete(f.id);
+              if (state.playing === f.id) stopPlayback();
+              render();
+            } },
+          { label: '🔑 폴더 비밀번호 변경', run: async () => {
+              if (!await confirmCurrent('폴더 비밀번호 변경', f.lock)) return;
+              const l = await newSecret('폴더'); if (!l) return;
+              f.lock = l; saveFolders(); toast('폴더 비밀번호를 바꿨어요');
+            } },
+          { label: '🔓 폴더 비밀번호 해제', run: async () => {
+              if (!await confirmCurrent('폴더 비밀번호 해제', f.lock)) return;
+              f.lock = null; saveFolders(); render(); toast('폴더 비밀번호를 해제했어요');
+            } },
+        ];
     sheet(`폴더: ${f.name}`, [
       { label: '➕ 새 폴더 만들기', run: newFolder },
+      ...lockOpts,
       { label: '✏️ 이 폴더 이름 바꾸기', run: () => {
           const n = askName('새 폴더 이름', f.name); if (!n) return;
           f.name = n; saveFolders(); render(); toast('폴더 이름을 바꿨어요');
@@ -409,7 +612,7 @@
     return it.url;
   }
   function playVideo(folderId, id, autoplay = true) {
-    const it = state.videos.get(id); if (!it) return;
+    const it = state.videos.get(id); if (!it || isLocked(folder(folderId))) return;
     const switched = state.playing !== folderId;
     state.playing = folderId; state.curId = id; state.a = state.b = null;
     if (switched) buildOrder();
@@ -421,7 +624,8 @@
   }
   function step(dir) {
     if (!state.playing || !state.order.length) {
-      const f = viewF(); if (!f.items.length) return toast('이 폴더에 영상이 없어요');
+      const f = viewF(); if (isLocked(f)) return unlockFolder(f);
+      if (!f.items.length) return toast('이 폴더에 영상이 없어요');
       state.playing = f.id; buildOrder();
       return playVideo(f.id, state.order[0]);
     }
@@ -455,7 +659,8 @@
   $('prev').onclick = () => (v.currentTime > 3 ? (v.currentTime = 0) : step(-1));
   $('next').onclick = () => step(1);
   $('playFolder').onclick = () => {
-    const f = viewF(); if (!f.items.length) return toast('이 폴더에 영상이 없어요');
+    const f = viewF(); if (isLocked(f)) return unlockFolder(f);
+    if (!f.items.length) return toast('이 폴더에 영상이 없어요');
     state.playing = f.id; buildOrder(); playVideo(f.id, state.order[0]);
     toast(`"${f.name}" 폴더 재생`);
   };
@@ -482,12 +687,15 @@
   $('rate').onchange = e => { v.playbackRate = parseFloat(e.target.value); };
 
   // ---------- adding files ----------
-  $('add').onclick = () => $('file').click();
+  $('add').onclick = () => { if (isLocked(viewF())) return; state.picking = true; $('file').click(); };
+  $('file').addEventListener('cancel', () => { state.picking = false; });
   $('file').onchange = async e => {
+    state.picking = false;
     const files = [...e.target.files]; e.target.value = '';
     if (!files.length) return;
     files.sort((x, y) => x.name.localeCompare(y.name, 'ko', { numeric: true }));
     const f = viewF();
+    if (isLocked(f)) return;
     let failed = 0;
     toast(`${files.length}개 추가 중…`);
     for (const file of files) {
@@ -518,12 +726,14 @@
       const recs = await dbAll();
       for (const r of recs) state.videos.set(r.id, { id: r.id, name: r.name, blob: r.blob });
       savedFolders = await metaGet('folders');
+      const sec = await metaGet('security');
+      state.appLock = (sec && sec.app) || null;
       legacyOrder = (await metaGet('order')) || [];   // from the first version (no folders)
     } catch (e) {
       db = null; toast('기기 저장소를 쓸 수 없어요. 영상은 이번 실행에서만 유지돼요.');
     }
     state.folders = Array.isArray(savedFolders) && savedFolders.length
-      ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)) }))
+      ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)), lock: f.lock || null }))
       : [{ id: uid(), name: '기본 폴더', items: [] }];
     // any video not in a folder (e.g. from the first version) goes to the first folder
     const placed = new Set(state.folders.flatMap(f => f.items));
@@ -538,12 +748,15 @@
     state.view = folder(s.view) ? s.view : state.folders[0].id;
     render();
     let last = null; try { last = JSON.parse(localStorage.getItem('lp-cur')); } catch (e) {}
-    if (last && folder(last.folder) && folder(last.folder).items.includes(last.id)) {
+    const lf = last && folder(last.folder);
+    if (lf && !isLocked(lf) && lf.items.includes(last.id)) {
       playVideo(last.folder, last.id, false);
     } else {
-      const f = state.folders.find(x => x.items.length);
+      const f = state.folders.find(x => x.items.length && !isLocked(x));
       if (f) playVideo(f.id, f.items[0], false);
     }
+    if (state.appLock) showAppLock();
+    document.body.classList.remove('booting');
   }
   init();
 
