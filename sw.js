@@ -1,9 +1,14 @@
 // Caches the app shell so the player opens with no internet connection.
-const CACHE = 'loop-player-v4';
+const CACHE = 'loop-player-v5';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // 'reload' bypasses the HTTP cache so the freshly-installed shell is truly the latest.
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', e => {
