@@ -22,9 +22,10 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  .app { display: grid; grid-template-columns: 1fr 340px; gap: 16px; height: 100%; padding: 16px; }
+  .app { display: grid; grid-template-columns: 1fr 360px; gap: 16px; height: 100%; padding: 16px; }
   @media (max-width: 820px), (orientation: portrait) {
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
+    .side { min-height: 360px; }
   }
   .stage { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .video-wrap { background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16/9;
@@ -32,6 +33,7 @@
   video { width: 100%; height: 100%; background: #000; }
   .empty { color: var(--muted); text-align: center; padding: 24px; }
   .now { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.4em; }
+  .now small { color: var(--muted); font-weight: 400; }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   button, select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
     border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
@@ -43,25 +45,38 @@
   .label { color: var(--muted); font-size: 13px; padding: 0 4px; }
   .side { background: var(--panel); border-radius: 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .side-head { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); align-items: center; }
-  .side-head h2 { font-size: 16px; margin: 0; flex: 1; }
+  .side-head select { flex: 1; min-width: 0; font-weight: 600; }
+  .side-head button { padding: 10px 12px; }
   .list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
   .item { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-radius: 10px; }
   .item.cur { background: var(--panel2); outline: 1px solid var(--accent); }
   .item .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; padding: 8px 0; }
   .item .idx { color: var(--muted); width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
   .item button { min-height: 38px; min-width: 38px; padding: 4px 8px; }
-  .foot { padding: 10px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  .list-empty { color: var(--muted); text-align: center; padding: 28px 12px; }
+  .side-actions { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .side-actions .primary { flex: 1; }
+  .foot { padding: 0 12px 10px; color: var(--muted); font-size: 13px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000c; color: #fff;
-    padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+    padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
   .toast.show { opacity: 1; }
   input[type=file] { display: none; }
+  /* action sheet */
+  .sheet-bg { position: fixed; inset: 0; background: #0009; display: flex; align-items: center; justify-content: center;
+    padding: 16px; z-index: 10; }
+  .sheet-bg[hidden] { display: none; }
+  .sheet { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; width: 100%; max-width: 380px;
+    padding: 14px; display: flex; flex-direction: column; gap: 8px; max-height: 80vh; overflow-y: auto; }
+  .sheet h3 { margin: 4px 4px 6px; font-size: 16px; word-break: break-all; }
+  .sheet button { width: 100%; text-align: left; }
+  .sheet button.cancel { text-align: center; margin-top: 4px; background: transparent; }
 </style>
 </head>
 <body>
 <div class="app">
   <section class="stage">
-    <div class="video-wrap" id="wrap">
-      <div class="empty" id="empty">오른쪽(또는 아래)의 <b>＋ 영상 추가</b>를 눌러<br>아이패드에 있는 영상을 고르세요.</div>
+    <div class="video-wrap">
+      <div class="empty" id="empty"><b>＋ 영상 추가</b>를 눌러<br>아이패드에 있는 영상을 고르세요.</div>
       <video id="v" playsinline controls hidden></video>
     </div>
     <div class="now" id="now"></div>
@@ -95,28 +110,39 @@
 
   <aside class="side">
     <div class="side-head">
-      <h2>플레이리스트</h2>
-      <button class="primary" id="add">＋ 영상 추가</button>
-      <input type="file" id="file" accept="video/*" multiple>
+      <select id="folderSel" aria-label="폴더"></select>
+      <button id="folderMenu" title="폴더 관리">📁 ⋯</button>
     </div>
     <ul class="list" id="list"></ul>
+    <div class="side-actions">
+      <button class="primary" id="add">＋ 영상 추가</button>
+      <button id="playFolder">▶︎ 이 폴더 재생</button>
+    </div>
     <div class="foot" id="foot"></div>
+    <input type="file" id="file" accept="video/*" multiple>
   </aside>
 </div>
+<div class="sheet-bg" id="sheetBg" hidden><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 (() => {
   const $ = id => document.getElementById(id);
   const v = $('v');
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
   const state = {
-    items: [],          // {id, name, blob, url}
-    cur: -1,
-    repeat: 'all',      // 'all' | 'one'
+    videos: new Map(),   // id -> {id, name, blob, url}
+    folders: [],         // [{id, name, items: [videoId]}]
+    view: null,          // folder id shown in the list
+    playing: null,       // folder id being played
+    curId: null,         // video id being played
+    repeat: 'all',       // 'all' | 'one'
     shuffle: false,
-    order: [],          // play order (indexes into items) when shuffling
+    order: [],           // play order of video ids in the playing folder
     a: null, b: null,
   };
+  const folder = id => state.folders.find(f => f.id === id);
+  const viewF = () => folder(state.view);
 
   // ---------- IndexedDB (videos stored on device, survives app restarts) ----------
   const DB = 'loop-player', STORE = 'videos', META = 'meta';
@@ -147,13 +173,14 @@
   const metaPut = (k, val) => tx(META, 'readwrite', s => s.put(val, k));
   const metaGet = k => tx(META, 'readonly', s => s.get(k));
 
-  function saveOrder() {
-    if (db) metaPut('order', state.items.map(i => i.id)).catch(() => {});
+  const saveVideo = it => db ? dbPut({ id: it.id, name: it.name, blob: it.blob }) : Promise.resolve();
+  function saveFolders() {
+    if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items] }))).catch(() => {});
   }
   function saveSettings() {
     try {
       localStorage.setItem('lp-settings', JSON.stringify({
-        repeat: state.repeat, shuffle: state.shuffle, rate: v.playbackRate,
+        repeat: state.repeat, shuffle: state.shuffle, rate: v.playbackRate, view: state.view,
       }));
     } catch (e) {}
   }
@@ -170,22 +197,64 @@
   };
   const fmtSize = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'GB' : n >= 1e7 ? (n / 1e6).toFixed(0) + 'MB' : (n / 1e6).toFixed(1) + 'MB';
 
+  // Simple action sheet: options = [{label, danger?, run}]
+  function sheet(title, options) {
+    const s = $('sheet'); s.innerHTML = '';
+    const h = document.createElement('h3'); h.textContent = title; s.appendChild(h);
+    for (const o of options) {
+      const b = document.createElement('button');
+      b.textContent = o.label; if (o.danger) b.className = 'danger';
+      if (o.disabled) b.disabled = true;
+      b.onclick = () => { closeSheet(); o.run(); };
+      s.appendChild(b);
+    }
+    const c = document.createElement('button'); c.className = 'cancel'; c.textContent = '취소';
+    c.onclick = closeSheet; s.appendChild(c);
+    $('sheetBg').hidden = false;
+  }
+  function closeSheet() { $('sheetBg').hidden = true; }
+  $('sheetBg').onclick = e => { if (e.target.id === 'sheetBg') closeSheet(); };
+
+  function askName(title, cur) {
+    const n = prompt(title, cur ?? '');
+    if (n == null) return null;
+    const t = n.trim();
+    if (!t) { toast('이름이 비어 있어요'); return null; }
+    return t;
+  }
+
+  // ---------- render ----------
   function render() {
+    const sel = $('folderSel'); sel.innerHTML = '';
+    for (const f of state.folders) {
+      const o = document.createElement('option');
+      o.value = f.id;
+      o.textContent = `${f.id === state.playing ? '▶ ' : ''}${f.name} (${f.items.length})`;
+      sel.appendChild(o);
+    }
+    sel.value = state.view;
+
+    const f = viewF();
     const list = $('list'); list.innerHTML = '';
-    state.items.forEach((it, i) => {
+    if (!f.items.length) {
+      list.innerHTML = '<li class="list-empty">이 폴더는 비어 있어요.<br>아래 <b>＋ 영상 추가</b>로 넣거나, 다른 폴더의 영상을 ⋯ → 폴더 이동으로 옮겨 오세요.</li>';
+    }
+    f.items.forEach((id, i) => {
+      const it = state.videos.get(id); if (!it) return;
       const li = document.createElement('li');
-      li.className = 'item' + (i === state.cur ? ' cur' : '');
+      li.className = 'item' + (id === state.curId ? ' cur' : '');
       li.innerHTML = `<span class="idx">${i + 1}</span><span class="name"></span>
         <button data-a="up" title="위로">↑</button><button data-a="down" title="아래로">↓</button>
-        <button data-a="del" class="danger" title="삭제">✕</button>`;
+        <button data-a="more" title="더보기">⋯</button>`;
       li.querySelector('.name').textContent = it.name;
-      li.querySelector('.name').onclick = () => playIndex(i);
-      li.querySelectorAll('button').forEach(b => b.onclick = () => act(b.dataset.a, i));
+      li.querySelector('.name').onclick = () => playVideo(state.view, id);
+      li.querySelectorAll('button').forEach(b => b.onclick = () => itemAction(b.dataset.a, i));
       list.appendChild(li);
     });
-    const total = state.items.reduce((s, i) => s + (i.blob ? i.blob.size : 0), 0);
-    $('foot').textContent = state.items.length
-      ? `${state.items.length}개 · ${fmtSize(total)} · 기기에 저장됨 (오프라인 재생 가능)`
+
+    let total = 0; for (const it of state.videos.values()) total += it.blob ? it.blob.size : 0;
+    $('foot').textContent = state.videos.size
+      ? `전체 ${state.videos.size}개 · ${fmtSize(total)} · 기기에 저장됨 (오프라인 재생 가능)`
       : '영상은 이 아이패드 안에만 저장돼요. 인터넷 없이도 재생됩니다.';
     $('repAll').classList.toggle('on', state.repeat === 'all');
     $('repOne').classList.toggle('on', state.repeat === 'one');
@@ -194,38 +263,142 @@
     $('setB').textContent = state.b == null ? 'B' : 'B ' + fmt(state.b);
     $('setA').classList.toggle('on', state.a != null);
     $('setB').classList.toggle('on', state.b != null);
-    const has = state.items.length > 0;
-    v.hidden = !has; $('empty').hidden = has;
-    $('now').textContent = state.cur >= 0 && state.items[state.cur] ? '▶ ' + state.items[state.cur].name : '';
+    const cur = state.curId && state.videos.get(state.curId);
+    v.hidden = !cur; $('empty').hidden = !!cur;
+    const now = $('now'); now.textContent = '';
+    if (cur) {
+      now.textContent = '▶ ' + cur.name + ' ';
+      const sm = document.createElement('small'); sm.textContent = '· ' + (folder(state.playing)?.name ?? '');
+      now.appendChild(sm);
+    }
   }
 
-  async function act(a, i) {
-    const its = state.items;
-    if (a === 'up' && i > 0) { swap(i, i - 1); }
-    else if (a === 'down' && i < its.length - 1) { swap(i, i + 1); }
-    else if (a === 'del') {
-      if (!confirm(`"${its[i].name}"을(를) 삭제할까요?`)) return;
-      const [gone] = its.splice(i, 1);
-      if (gone.url) URL.revokeObjectURL(gone.url);
-      if (db) dbDel(gone.id).catch(() => {});
-      if (i === state.cur) {
-        state.cur = -1; v.removeAttribute('src'); v.load();
-        if (its.length) playIndex(Math.min(i, its.length - 1));
-      } else if (i < state.cur) state.cur--;
+  // ---------- video actions ----------
+  function itemAction(a, i) {
+    const f = viewF(); const id = f.items[i]; const it = state.videos.get(id);
+    if (a === 'up' && i > 0) { [f.items[i], f.items[i - 1]] = [f.items[i - 1], f.items[i]]; changed(f); }
+    else if (a === 'down' && i < f.items.length - 1) { [f.items[i], f.items[i + 1]] = [f.items[i + 1], f.items[i]]; changed(f); }
+    else if (a === 'more') {
+      sheet(it.name, [
+        { label: '✏️ 이름 바꾸기', run: () => renameVideo(id) },
+        { label: '📁 다른 폴더로 이동', disabled: state.folders.length < 2, run: () => moveVideo(id) },
+        { label: '🗑 삭제', danger: true, run: () => deleteVideo(id) },
+      ]);
     }
-    buildOrder(); saveOrder(); render();
   }
-  function swap(i, j) {
-    const its = state.items; [its[i], its[j]] = [its[j], its[i]];
-    if (state.cur === i) state.cur = j; else if (state.cur === j) state.cur = i;
+  function changed(f) {
+    if (f && f.id === state.playing) buildOrder();
+    saveFolders(); render();
+  }
+  async function renameVideo(id) {
+    const it = state.videos.get(id);
+    const n = askName('새 이름', it.name); if (!n || n === it.name) return;
+    it.name = n; render();
+    try { await saveVideo(it); toast('이름을 바꿨어요'); } catch (e) { toast('저장 실패: 다시 시도해 주세요'); }
+  }
+  function moveVideo(id) {
+    const src = viewF();
+    sheet('어느 폴더로 옮길까요?', state.folders.filter(f => f.id !== src.id).map(dst => ({
+      label: '📁 ' + dst.name,
+      run: () => {
+        src.items = src.items.filter(x => x !== id);
+        dst.items.push(id);
+        if (state.curId === id) state.playing = dst.id;
+        buildOrder(); saveFolders(); render();
+        toast(`"${dst.name}"(으)로 옮겼어요`);
+      },
+    })));
+  }
+  function deleteVideo(id) {
+    const it = state.videos.get(id);
+    if (!confirm(`"${it.name}"을(를) 삭제할까요?\n아이패드 앱 저장소에서도 지워져요.`)) return;
+    removeVideos([id]); render();
+  }
+  function removeVideos(ids) {
+    const playingF = folder(state.playing);
+    const nextId = ids.includes(state.curId) ? neighbor(state.curId, ids) : null;
+    for (const id of ids) {
+      const it = state.videos.get(id);
+      if (it && it.url) URL.revokeObjectURL(it.url);
+      state.videos.delete(id);
+      for (const f of state.folders) f.items = f.items.filter(x => x !== id);
+      if (db) dbDel(id).catch(() => {});
+    }
+    if (ids.includes(state.curId)) {
+      state.curId = null; v.removeAttribute('src'); v.load();
+      if (nextId && playingF && playingF.items.includes(nextId)) playVideo(playingF.id, nextId, false);
+    }
+    buildOrder(); saveFolders();
+  }
+  function neighbor(id, removing) {
+    const f = folder(state.playing); if (!f) return null;
+    const rest = f.items.filter(x => !removing.includes(x) || x === id);
+    const i = rest.indexOf(id);
+    const left = rest.filter(x => x !== id);
+    return left.length ? left[Math.min(i, left.length - 1)] : null;
+  }
+
+  // ---------- folder actions ----------
+  $('folderSel').onchange = e => { state.view = e.target.value; saveSettings(); render(); };
+  $('folderMenu').onclick = () => {
+    const f = viewF();
+    sheet(`폴더: ${f.name}`, [
+      { label: '➕ 새 폴더 만들기', run: newFolder },
+      { label: '✏️ 이 폴더 이름 바꾸기', run: () => {
+          const n = askName('새 폴더 이름', f.name); if (!n) return;
+          f.name = n; saveFolders(); render(); toast('폴더 이름을 바꿨어요');
+        } },
+      { label: '↕️ 폴더 순서: 위로', disabled: state.folders.indexOf(f) === 0, run: () => moveFolder(-1) },
+      { label: '↕️ 폴더 순서: 아래로', disabled: state.folders.indexOf(f) === state.folders.length - 1, run: () => moveFolder(1) },
+      { label: '🔤 영상 이름순 정렬', disabled: f.items.length < 2, run: () => {
+          f.items.sort((x, y) => state.videos.get(x).name.localeCompare(state.videos.get(y).name, 'ko', { numeric: true }));
+          changed(f); toast('이름순으로 정렬했어요');
+        } },
+      { label: '🗑 이 폴더 삭제', danger: true, disabled: state.folders.length < 2, run: deleteFolder },
+    ]);
+  };
+  function newFolder() {
+    const n = askName('새 폴더 이름', ''); if (!n) return;
+    const f = { id: uid(), name: n, items: [] };
+    state.folders.push(f); state.view = f.id;
+    saveFolders(); saveSettings(); render(); toast(`"${n}" 폴더를 만들었어요`);
+  }
+  function moveFolder(dir) {
+    const i = state.folders.indexOf(viewF()), j = i + dir;
+    [state.folders[i], state.folders[j]] = [state.folders[j], state.folders[i]];
+    saveFolders(); render();
+  }
+  function deleteFolder() {
+    const f = viewF();
+    const finish = () => {
+      state.folders = state.folders.filter(x => x !== f);
+      if (state.playing === f.id) state.playing = null;
+      state.view = state.folders[0].id;
+      saveFolders(); saveSettings(); render();
+    };
+    if (!f.items.length) { finish(); return toast('폴더를 삭제했어요'); }
+    const others = state.folders.filter(x => x !== f);
+    sheet(`"${f.name}" 안의 영상 ${f.items.length}개는 어떻게 할까요?`, [
+      ...others.map(o => ({ label: `📁 "${o.name}"(으)로 옮기고 폴더만 삭제`, run: () => {
+          o.items.push(...f.items);
+          if (state.playing === f.id) state.playing = o.id;
+          state.folders = state.folders.filter(x => x !== f);
+          state.view = o.id; buildOrder(); saveFolders(); saveSettings(); render();
+          toast('폴더를 삭제하고 영상은 옮겼어요');
+        } })),
+      { label: '🗑 영상까지 모두 삭제', danger: true, run: () => {
+          if (!confirm(`영상 ${f.items.length}개를 완전히 삭제할까요?`)) return;
+          removeVideos([...f.items]); finish(); toast('폴더와 영상을 삭제했어요');
+        } },
+    ]);
   }
 
   // ---------- playback ----------
   function buildOrder() {
-    const n = state.items.length;
-    state.order = [...Array(n).keys()];
+    const f = folder(state.playing);
+    state.order = f ? [...f.items] : [];
     if (state.shuffle) {
-      for (let i = n - 1; i > 0; i--) {
+      for (let i = state.order.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [state.order[i], state.order[j]] = [state.order[j], state.order[i]];
       }
@@ -235,26 +408,36 @@
     if (!it.url) it.url = URL.createObjectURL(it.blob);
     return it.url;
   }
-  function playIndex(i, autoplay = true) {
-    const it = state.items[i]; if (!it) return;
-    state.cur = i; state.a = state.b = null;
+  function playVideo(folderId, id, autoplay = true) {
+    const it = state.videos.get(id); if (!it) return;
+    const switched = state.playing !== folderId;
+    state.playing = folderId; state.curId = id; state.a = state.b = null;
+    if (switched) buildOrder();
     v.src = urlFor(it);
     v.playbackRate = parseFloat($('rate').value);
     if (autoplay) v.play().catch(() => {});
-    try { localStorage.setItem('lp-cur', it.id); } catch (e) {}
+    try { localStorage.setItem('lp-cur', JSON.stringify({ folder: folderId, id })); } catch (e) {}
     render();
   }
   function step(dir) {
-    const n = state.items.length; if (!n) return;
-    if (state.cur < 0) return playIndex(state.order[0] ?? 0);
-    let pos = state.order.indexOf(state.cur);
+    if (!state.playing || !state.order.length) {
+      const f = viewF(); if (!f.items.length) return toast('이 폴더에 영상이 없어요');
+      state.playing = f.id; buildOrder();
+      return playVideo(f.id, state.order[0]);
+    }
+    const n = state.order.length;
+    let pos = state.order.indexOf(state.curId);
+    if (pos < 0) pos = dir > 0 ? -1 : 0;
     pos = (pos + dir + n) % n;
-    if (dir > 0 && pos === 0 && state.shuffle) { buildOrder(); }
-    playIndex(state.order[pos]);
+    if (dir > 0 && pos === 0 && state.shuffle && n > 1) {
+      const last = state.curId; buildOrder();
+      if (state.order[0] === last) state.order.push(state.order.shift());
+    }
+    playVideo(state.playing, state.order[pos]);
   }
 
   v.addEventListener('ended', () => {
-    if (state.repeat === 'one' || state.items.length === 1) { v.currentTime = state.a ?? 0; v.play(); }
+    if (state.repeat === 'one' || state.order.length <= 1) { v.currentTime = state.a ?? 0; v.play(); }
     else step(1);
   });
   v.addEventListener('timeupdate', () => {
@@ -263,31 +446,34 @@
   v.addEventListener('play', () => $('play').textContent = '⏸');
   v.addEventListener('pause', () => $('play').textContent = '▶︎');
   v.addEventListener('ratechange', saveSettings);
-  v.addEventListener('error', () => {
-    if (state.cur >= 0) toast('이 영상은 재생할 수 없는 형식이에요');
-  });
+  v.addEventListener('error', () => { if (state.curId) toast('이 영상은 재생할 수 없는 형식이에요'); });
 
   $('play').onclick = () => {
-    if (state.cur < 0) return step(1);
+    if (!state.curId) return step(1);
     v.paused ? v.play() : v.pause();
   };
   $('prev').onclick = () => (v.currentTime > 3 ? (v.currentTime = 0) : step(-1));
   $('next').onclick = () => step(1);
-  $('repAll').onclick = () => { state.repeat = 'all'; saveSettings(); render(); toast('전체 반복'); };
+  $('playFolder').onclick = () => {
+    const f = viewF(); if (!f.items.length) return toast('이 폴더에 영상이 없어요');
+    state.playing = f.id; buildOrder(); playVideo(f.id, state.order[0]);
+    toast(`"${f.name}" 폴더 재생`);
+  };
+  $('repAll').onclick = () => { state.repeat = 'all'; saveSettings(); render(); toast('폴더 전체 반복'); };
   $('repOne').onclick = () => { state.repeat = 'one'; saveSettings(); render(); toast('한 개 반복'); };
   $('shuffle').onclick = () => {
     state.shuffle = !state.shuffle; buildOrder(); saveSettings(); render();
     toast(state.shuffle ? '셔플 켜짐' : '셔플 꺼짐');
   };
   $('setA').onclick = () => {
-    if (state.cur < 0) return;
+    if (!state.curId) return;
     state.a = v.currentTime;
     if (state.b != null && state.b <= state.a) state.b = null;
     render(); toast('A 지점: ' + fmt(state.a));
   };
   $('setB').onclick = () => {
-    if (state.cur < 0) return;
-    if (state.a == null) { state.a = 0; }
+    if (!state.curId) return;
+    if (state.a == null) state.a = 0;
     if (v.currentTime <= state.a) return toast('B는 A보다 뒤여야 해요');
     state.b = v.currentTime; v.currentTime = state.a;
     render(); toast(`구간 반복 ${fmt(state.a)} ~ ${fmt(state.b)}`);
@@ -301,48 +487,62 @@
     const files = [...e.target.files]; e.target.value = '';
     if (!files.length) return;
     files.sort((x, y) => x.name.localeCompare(y.name, 'ko', { numeric: true }));
-    let saved = 0, failed = 0;
+    const f = viewF();
+    let failed = 0;
     toast(`${files.length}개 추가 중…`);
-    for (const f of files) {
-      const it = { id: Date.now().toString(36) + Math.random().toString(36).slice(2), name: f.name.replace(/\.[^.]+$/, ''), blob: f };
-      state.items.push(it);
-      if (db) {
-        try { await dbPut({ id: it.id, name: it.name, blob: f }); saved++; }
-        catch (err) { failed++; }
-      }
+    for (const file of files) {
+      const it = { id: uid(), name: file.name.replace(/\.[^.]+$/, ''), blob: file };
+      state.videos.set(it.id, it); f.items.push(it.id);
+      try { await saveVideo(it); } catch (err) { failed++; }
     }
-    buildOrder(); saveOrder(); render();
+    if (f.id === state.playing) buildOrder();
+    saveFolders(); render();
     if (failed) toast(`${failed}개는 저장 공간 부족으로 기기에 저장되지 못했어요 (이번 실행에서만 재생)`);
-    else toast(`${files.length}개 추가됨`);
-    if (state.cur < 0) playIndex(state.order[0] ?? 0, false);
+    else toast(`"${f.name}"에 ${files.length}개 추가됨`);
+    if (!state.curId) playVideo(f.id, f.items[0], false);
   };
 
   // ---------- startup ----------
   async function init() {
+    let s = {};
     try {
-      const s = JSON.parse(localStorage.getItem('lp-settings') || '{}');
+      s = JSON.parse(localStorage.getItem('lp-settings') || '{}');
       if (s.repeat) state.repeat = s.repeat;
       if (s.shuffle) state.shuffle = true;
       if (s.rate) $('rate').value = String(s.rate);
     } catch (e) {}
+    let savedFolders = null, legacyOrder = [];
     try {
       db = await openDB();
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       const recs = await dbAll();
-      const order = (await metaGet('order')) || [];
-      recs.sort((a, b) => {
-        const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
-        return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
-      });
-      state.items = recs.map(r => ({ id: r.id, name: r.name, blob: r.blob }));
+      for (const r of recs) state.videos.set(r.id, { id: r.id, name: r.name, blob: r.blob });
+      savedFolders = await metaGet('folders');
+      legacyOrder = (await metaGet('order')) || [];   // from the first version (no folders)
     } catch (e) {
       db = null; toast('기기 저장소를 쓸 수 없어요. 영상은 이번 실행에서만 유지돼요.');
     }
-    buildOrder(); render();
-    if (state.items.length) {
-      let last = null; try { last = localStorage.getItem('lp-cur'); } catch (e) {}
-      const i = state.items.findIndex(x => x.id === last);
-      playIndex(i >= 0 ? i : state.order[0], false);
+    state.folders = Array.isArray(savedFolders) && savedFolders.length
+      ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)) }))
+      : [{ id: uid(), name: '기본 폴더', items: [] }];
+    // any video not in a folder (e.g. from the first version) goes to the first folder
+    const placed = new Set(state.folders.flatMap(f => f.items));
+    const loose = [...state.videos.keys()].filter(id => !placed.has(id));
+    loose.sort((a, b) => {
+      const ia = legacyOrder.indexOf(a), ib = legacyOrder.indexOf(b);
+      return (ia < 0 ? 1e9 : ia) - (ib < 0 ? 1e9 : ib);
+    });
+    state.folders[0].items.push(...loose);
+    if (loose.length || !savedFolders) saveFolders();
+
+    state.view = folder(s.view) ? s.view : state.folders[0].id;
+    render();
+    let last = null; try { last = JSON.parse(localStorage.getItem('lp-cur')); } catch (e) {}
+    if (last && folder(last.folder) && folder(last.folder).items.includes(last.id)) {
+      playVideo(last.folder, last.id, false);
+    } else {
+      const f = state.folders.find(x => x.items.length);
+      if (f) playVideo(f.id, f.items[0], false);
     }
   }
   init();
