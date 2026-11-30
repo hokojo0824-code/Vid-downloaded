@@ -1,5 +1,5 @@
 // Caches the app shell so the player opens with no internet connection.
-const CACHE = 'loop-player-v3';
+const CACHE = 'loop-player-v4';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

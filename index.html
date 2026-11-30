@@ -235,8 +235,11 @@
   };
   const fmtSize = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'GB' : n >= 1e7 ? (n / 1e6).toFixed(0) + 'MB' : (n / 1e6).toFixed(1) + 'MB';
 
-  // Simple action sheet: options = [{label, danger?, run}]
-  function sheet(title, options) {
+  // Action sheet: options = [{label, danger?, disabled?, run}]
+  // opts: { onClose } runs when dismissed (cancel / background), not when an option is chosen.
+  let sheetClose = null, sheetDismissable = true;
+  function sheet(title, options, opts = {}) {
+    sheetClose = opts.onClose || null; sheetDismissable = true;
     const s = $('sheet'); s.innerHTML = '';
     const h = document.createElement('h3'); h.textContent = title; s.appendChild(h);
     for (const o of options) {
@@ -247,11 +250,38 @@
       s.appendChild(b);
     }
     const c = document.createElement('button'); c.className = 'cancel'; c.textContent = '취소';
-    c.onclick = closeSheet; s.appendChild(c);
+    c.onclick = () => closeSheet(true); s.appendChild(c);
     $('sheetBg').hidden = false;
   }
-  function closeSheet() { $('sheetBg').hidden = true; }
-  $('sheetBg').onclick = e => { if (e.target.id === 'sheetBg') closeSheet(); };
+  function closeSheet(runOnClose) {
+    $('sheetBg').hidden = true;
+    const fn = sheetClose; sheetClose = null; sheetDismissable = true;
+    if (runOnClose && fn) fn();
+  }
+  $('sheetBg').onclick = e => { if (e.target.id === 'sheetBg' && sheetDismissable) closeSheet(true); };
+
+  // One-time display of a recovery code (text + copy). Resolves when acknowledged.
+  function showCode(code) {
+    return new Promise(resolve => {
+      sheetClose = null; sheetDismissable = false;
+      const s = $('sheet'); s.innerHTML = '';
+      const h = document.createElement('h3'); h.textContent = '🔑 복구 코드';
+      const p = document.createElement('p');
+      p.style.cssText = 'margin:0 4px;color:var(--muted);font-size:14px;line-height:1.6';
+      p.textContent = '비밀번호를 잊으면 이 코드로 풀 수 있어요. 지금 캡처하거나 안전한 곳에 적어 두세요. 이 코드는 다시 볼 수 없어요.';
+      const codeEl = document.createElement('div'); codeEl.textContent = code;
+      codeEl.style.cssText = 'font:600 22px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:2px;text-align:center;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px;-webkit-user-select:all;user-select:all;word-break:break-all';
+      const copy = document.createElement('button'); copy.textContent = '📋 복사';
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(code); toast('복사했어요'); }
+        catch (e) { toast('코드를 길게 눌러 복사하세요'); }
+      };
+      const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = '저장했어요';
+      ok.onclick = () => { closeSheet(); resolve(); };
+      s.append(h, p, codeEl, copy, ok);
+      $('sheetBg').hidden = false;
+    });
+  }
 
   function askName(title, cur) {
     const n = prompt(title, cur ?? '');
@@ -273,6 +303,21 @@
   }
   const checkPw = async (pw, lock) => (await hashPw(pw, lock.salt)).hash === lock.hash;
   const saveSecurity = () => db ? metaPut('security', { app: state.appLock }).catch(() => {}) : null;
+
+  // recovery code: 16 chars from an unambiguous alphabet, grouped as XXXX-XXXX-XXXX-XXXX
+  const normCode = c => (c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  function genRecoveryCode() {
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
+    const r = crypto.getRandomValues(new Uint8Array(16));
+    let out = '';
+    for (let i = 0; i < 16; i++) { out += A[r[i] % A.length]; if (i % 4 === 3 && i < 15) out += '-'; }
+    return out;
+  }
+  async function checkRecovery(code, lock) {
+    const c = normCode(code);
+    if (!lock || !lock.rhash || c.length < 16) return false;
+    return (await hashPw(c, lock.rsalt)).hash === lock.rhash;
+  }
 
   // Full-screen password prompt. verify(pw) returns true or an error message. Resolves pw or null.
   function askSecret({ title, msg = '', cancel = true, forgot = null, verify = null }) {
@@ -308,7 +353,10 @@
     if (!p1) return null;
     const p2 = await askSecret({ title: '한 번 더 입력해 주세요', verify: pw => pw === p1 || '처음 입력한 것과 달라요' });
     if (!p2) return null;
-    return hashPw(p1);
+    const code = genRecoveryCode();
+    const p = await hashPw(p1), r = await hashPw(normCode(code));
+    await showCode(code);
+    return { salt: p.salt, hash: p.hash, rsalt: r.salt, rhash: r.hash };
   }
   const confirmCurrent = (title, lock) => askSecret({ title, msg: '현재 비밀번호를 입력해 주세요',
     verify: async pw => (await checkPw(pw, lock)) || '비밀번호가 틀렸어요' });
@@ -321,9 +369,24 @@
       verify: async pw => (await checkPw(pw, state.appLock)) || '비밀번호가 틀렸어요' });
   }
   function forgotApp() {
-    if (confirm('비밀번호를 찾을 방법은 없어요.\n앱에 저장된 영상과 폴더를 모두 지우고 처음 상태로 초기화할까요?')
-      && confirm('정말로 전부 지울까요? 되돌릴 수 없어요.')) return wipeAll();
-    showAppLock();
+    sheet('비밀번호를 잊으셨나요?', [
+      { label: '🔑 복구 코드로 풀기', run: recoverApp },
+      { label: '🗑 전부 삭제하고 초기화', danger: true, run: () => {
+          if (confirm('앱에 저장된 영상과 폴더를 모두 지우고 처음 상태로 초기화할까요?')
+            && confirm('정말로 전부 지울까요? 되돌릴 수 없어요.')) return wipeAll();
+          showAppLock();
+        } },
+    ], { onClose: showAppLock });
+  }
+  async function recoverApp() {
+    const code = await askSecret({ title: '🔑 복구 코드 입력', msg: '비밀번호를 설정할 때 저장한 복구 코드를 입력해 주세요',
+      verify: async c => (await checkRecovery(c, state.appLock)) || '복구 코드가 맞지 않아요' });
+    if (!code) return showAppLock();
+    toast('복구됐어요. 새 비밀번호를 설정해 주세요.');
+    const l = await newSecret('앱');
+    if (l) { state.appLock = l; saveSecurity(); }
+    else { state.appLock = null; saveSecurity(); toast('앱 비밀번호가 해제됐어요'); }
+    document.body.classList.remove('booting');
   }
   function wipeAll() {
     try { localStorage.clear(); } catch (e) {}
@@ -362,13 +425,28 @@
     return true;
   }
   function forgotFolder(f) {
-    if (!confirm(`비밀번호를 찾을 방법은 없어요.\n"${f.name}" 폴더와 안의 영상 ${f.items.length}개를 삭제하면 다시 쓸 수 있어요. 삭제할까요?`)) return;
-    removeVideos([...f.items]);
-    state.folders = state.folders.filter(x => x !== f);
-    if (!state.folders.length) state.folders.push({ id: uid(), name: '기본 폴더', items: [] });
-    if (state.playing === f.id) state.playing = null;
-    state.view = state.folders[0].id;
-    saveFolders(); saveSettings(); render(); toast('폴더를 삭제했어요');
+    sheet('비밀번호를 잊으셨나요?', [
+      { label: '🔑 복구 코드로 풀기', run: () => recoverFolder(f) },
+      { label: `🗑 폴더와 영상 ${f.items.length}개 삭제`, danger: true, run: () => {
+          if (!confirm(`"${f.name}" 폴더와 안의 영상 ${f.items.length}개를 삭제할까요? 되돌릴 수 없어요.`)) return;
+          removeVideos([...f.items]);
+          state.folders = state.folders.filter(x => x !== f);
+          if (!state.folders.length) state.folders.push({ id: uid(), name: '기본 폴더', items: [] });
+          if (state.playing === f.id) state.playing = null;
+          state.view = state.folders[0].id;
+          saveFolders(); saveSettings(); render(); toast('폴더를 삭제했어요');
+        } },
+    ]);
+  }
+  async function recoverFolder(f) {
+    const code = await askSecret({ title: `🔑 ${f.name} 복구 코드`, msg: '폴더 비밀번호를 설정할 때 저장한 복구 코드를 입력해 주세요',
+      verify: async c => (await checkRecovery(c, f.lock)) || '복구 코드가 맞지 않아요' });
+    if (!code) return;
+    state.unlocked.add(f.id); render();
+    toast('복구됐어요. 새 폴더 비밀번호를 설정해 주세요.');
+    const l = await newSecret('폴더');
+    if (l) { f.lock = l; } else { f.lock = null; toast('폴더 비밀번호가 해제됐어요'); }
+    saveFolders(); render();
   }
   function stopPlayback() {
     v.pause(); v.removeAttribute('src'); v.load(); $('play').textContent = '▶︎';
