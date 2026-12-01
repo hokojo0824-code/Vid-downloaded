@@ -181,7 +181,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v8 · 2026-12-01';
+  const VERSION = 'v9 · 2026-12-01';
   const $ = id => document.getElementById(id);
   const v = $('v'), a = $('a');
   let media = v;                 // the element currently in use (video or audio)
@@ -926,7 +926,16 @@
   $('clearAB').onclick = () => { state.a = state.b = null; render(); toast('구간 반복 해제'); };
   $('rate').onchange = e => { media.playbackRate = parseFloat(e.target.value); };
 
-  $('clip').onclick = async () => {
+  async function finishClip(clip, f) {
+    state.videos.set(clip.id, clip);
+    f.items.push(clip.id);
+    if (f.id === state.playing) buildOrder();
+    if (!isLocked(f)) { state.view = f.id; saveSettings(); }
+    render();
+    try { await saveVideo(clip); saveFolders(); toast(`"${f.name}"에 클립 저장: ${fmt(clip.start)}~${fmt(clip.end)}`); }
+    catch (e) { toast('클립 저장 실패'); }
+  }
+  $('clip').onclick = () => {
     if (!state.curId) return toast('먼저 영상·음악을 재생하세요');
     const cur = state.videos.get(state.curId), src = sourceOf(cur);
     let start = state.a, end = state.b;
@@ -936,12 +945,17 @@
     if (end <= start) return toast('끝(B)이 시작(A)보다 뒤여야 해요');
     const name = askName('클립 이름', cur.name + ' 클립'); if (!name) return;
     const clip = { id: uid(), name, clipOf: src.id, start, end, cover: null };
-    state.videos.set(clip.id, clip);
-    const f = viewF(); f.items.push(clip.id);
-    if (f.id === state.playing) buildOrder();
-    render();
-    try { await saveVideo(clip); saveFolders(); toast(`클립 저장: ${fmt(start)}~${fmt(end)}`); }
-    catch (e) { toast('클립 저장 실패'); }
+    const cur_f = viewF();
+    const opts = state.folders.map(f => ({
+      label: (f.lock ? '🔒 ' : '📁 ') + f.name + (f === cur_f ? ' (지금 폴더)' : ''),
+      run: () => finishClip(clip, f),
+    }));
+    opts.push({ label: '➕ 새 플레이리스트 만들기', run: () => {
+      const n = askName('새 플레이리스트 이름', ''); if (!n) return;
+      const nf = { id: uid(), name: n, items: [] };
+      state.folders.push(nf); finishClip(clip, nf);
+    } });
+    sheet(`"${name}" — 어느 플레이리스트에 넣을까요?`, opts);
   };
 
   // ---------- adding files ----------
