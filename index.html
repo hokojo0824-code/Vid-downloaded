@@ -18,6 +18,7 @@
     --bg: #000; --panel: #1c1c1e; --panel2: #2c2c2e; --line: #26262a;
     --text: #f2f2f7; --muted: #8e8e93; --accent: #fa2d48; --accent-text: #fff; --danger: #ff5d5d;
     --pf-bg: #1c1c1e; --pf-fg: #f2f2f7;
+    --radius: 16px; --chip: 12px; --cover: 16px;
     --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
     color-scheme: dark;
   }
@@ -26,6 +27,7 @@
     --bg: #120f0d; --panel: #1c1613; --panel2: #29211d; --line: #231c18;
     --text: #ece4db; --muted: #a2948a; --accent: #ff2740; --accent-text: #fff; --danger: #ff6b6b;
     --pf-bg: #0f9a4a; --pf-fg: #052112;
+    --radius: 22px; --chip: 999px; --cover: 24px;
     --font: ui-rounded, "SF Pro Rounded", -apple-system, "Apple SD Gothic Neo", sans-serif;
   }
   :root[data-theme="pine"] {
@@ -33,6 +35,7 @@
     --bg: #061c0f; --panel: #0d2e18; --panel2: #154122; --line: #184a27;
     --text: #e8f6ec; --muted: #79bd98; --accent: #d41f2c; --accent-text: #fff; --danger: #ff6b6b;
     --pf-bg: #0d2e18; --pf-fg: #e8f6ec;
+    --radius: 20px; --chip: 999px; --cover: 20px;
     --font: ui-rounded, "SF Pro Rounded", -apple-system, "Apple SD Gothic Neo", sans-serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -44,37 +47,57 @@
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100%; }
     .side { min-height: 360px; }
   }
-  .stage { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .video-wrap { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16/9;
+  .stage { display: flex; flex-direction: column; gap: 16px; min-width: 0; justify-content: center; }
+  svg.g { display: block; width: 100%; height: 100%; }
+  .video-wrap { position: relative; background: #000; border-radius: var(--cover); overflow: hidden; aspect-ratio: 16/9;
     display: flex; align-items: center; justify-content: center; }
   video { width: 100%; height: 100%; background: #000; }
   .empty { color: var(--muted); text-align: center; padding: 24px; }
-  .now { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.4em; }
+  .now { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.4em; text-align: center; }
   .now small { color: var(--muted); font-weight: 400; }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  /* progress bar */
+  .bar { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar[hidden] { display: none; }
+  .track { flex: 1; height: 7px; border-radius: 999px; background: var(--panel2); overflow: hidden; cursor: pointer; touch-action: none; }
+  .track .fill { height: 100%; width: 0; background: var(--accent); pointer-events: none; }
+  /* transport + chips */
+  .controls { display: flex; flex-direction: column; gap: 14px; align-items: center; }
+  .transport { display: flex; align-items: center; justify-content: center; gap: 20px; }
+  .tbtn { width: 50px; height: 50px; border-radius: 50%; padding: 13px; background: none; border: none; color: var(--text);
+    display: inline-flex; align-items: center; justify-content: center; min-height: 0; }
+  .tbtn.play { width: 64px; height: 64px; padding: 19px; background: var(--accent); color: var(--accent-text); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
   button, select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
-    border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+    border-radius: var(--chip); padding: 10px 15px; min-height: 44px; cursor: pointer; }
   button:active { transform: scale(.97); }
   button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
   button.danger { color: var(--danger); }
   button:disabled { opacity: .4; cursor: default; }
-  .group { display: flex; gap: 6px; align-items: center; background: var(--panel); padding: 6px; border-radius: 12px; }
+  .ic-btn { display: inline-flex; align-items: center; gap: 7px; }
+  .ic-btn .ci { width: 16px; height: 16px; flex: 0 0 auto; }
+  .group { display: flex; gap: 4px; align-items: center; background: var(--panel); padding: 5px; border-radius: var(--chip); }
+  .group button { background: none; border: none; min-height: 40px; padding: 9px 13px; border-radius: var(--chip); }
+  .group button.on { background: var(--accent); color: var(--accent-text); }
+  .group select { background: none; border: none; min-height: 40px; }
   .label { color: var(--muted); font-size: 13px; padding: 0 4px; }
-  .side { background: var(--panel); border-radius: 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .side { background: var(--panel); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .side-head { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); align-items: center; }
-  .side-head select { flex: 1; min-width: 0; font-weight: 600; }
-  .side-head button { padding: 10px 12px; }
+  .side-head select { flex: 1; min-width: 0; font-weight: 700; }
+  .side-head .ic-btn { padding: 10px 12px; }
+  .side-head .iconbtn { width: 44px; min-width: 44px; height: 44px; min-height: 0; padding: 11px; display: inline-flex; align-items: center; justify-content: center; }
+  .side-head .ic-btn { height: 44px; min-height: 0; }
   .list { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
-  .item { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-radius: 10px; }
-  .item.cur { background: var(--panel2); outline: 1px solid var(--accent); }
+  .item { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 10px; border-radius: calc(var(--radius) - 6px); }
+  .item.cur { background: var(--panel2); }
+  .item.cur .name { color: var(--accent); }
   .item .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; padding: 8px 0; }
   .item .idx { color: var(--muted); width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
-  .item button { min-height: 38px; min-width: 38px; padding: 4px 8px; }
+  .item button { min-height: 38px; min-width: 38px; padding: 4px 8px; background: none; border: none; color: var(--text); }
   .list-empty { color: var(--muted); text-align: center; padding: 28px 12px; }
   .side-actions { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
-  .side-actions .primary { flex: 1; }
-  #playFolder { background: var(--pf-bg); color: var(--pf-fg); border-color: var(--pf-bg); font-weight: 600; }
+  .side-actions .primary { flex: 1; justify-content: center; }
+  #playFolder { background: var(--pf-bg); color: var(--pf-fg); border-color: var(--pf-bg); font-weight: 700; }
   .foot { padding: 0 12px 10px; color: var(--muted); font-size: 13px; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #000c; color: #fff;
     padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
@@ -84,16 +107,17 @@
   .cover-view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: radial-gradient(120% 120% at 50% 20%, var(--panel) 0%, var(--bg) 70%); }
   .cover-view[hidden] { display: none; }
-  .cover-art { position: relative; width: min(62%, 320px); aspect-ratio: 1; border-radius: 16px; overflow: hidden;
+  .cover-art { position: relative; width: min(60%, 300px); aspect-ratio: 1; border-radius: var(--cover); overflow: hidden;
     background: var(--panel2); box-shadow: 0 16px 40px #000a; display: flex; align-items: center; justify-content: center; }
   .cover-art img { width: 100%; height: 100%; object-fit: cover; }
-  .cover-glyph { font-size: 64px; opacity: .5; }
-  audio#a { width: 100%; }
-  audio#a[hidden] { display: none; }
-  .thumb { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 8px; overflow: hidden; background: var(--panel2);
-    display: flex; align-items: center; justify-content: center; font-size: 20px; }
+  svg.cover-glyph { width: 38%; height: 38%; opacity: .5; color: var(--muted); }
+  audio#a { display: none; }
+  .thumb { width: 42px; height: 42px; flex: 0 0 42px; border-radius: calc(var(--cover) - 6px); overflow: hidden; background: var(--panel2);
+    display: flex; align-items: center; justify-content: center; color: var(--muted); padding: 11px; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; }
-  .item .name { padding-left: 2px; }
+  .item.cur .thumb { background: var(--accent); color: var(--accent-text); }
+  #snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+  .app { position: relative; z-index: 1; }
   /* action sheet */
   .sheet-bg { position: fixed; inset: 0; background: #0009; display: flex; align-items: center; justify-content: center;
     padding: 16px; z-index: 10; }
@@ -123,42 +147,64 @@
 </style>
 </head>
 <body class="booting">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-prev" viewBox="0 0 24 24"><rect x="6" y="5" width="2.4" height="14" rx="1.2" fill="currentColor"/><path d="M19 5.5 19 18.5 9 12z" fill="currentColor"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><rect x="15.6" y="5" width="2.4" height="14" rx="1.2" fill="currentColor"/><path d="M5 5.5 5 18.5 15 12z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.4" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.4" fill="currentColor"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5 8 18.5 19 12z" fill="currentColor"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10.5V8a4 4 0 0 1 7.5-1.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.3 0 2-1 2-2 0-1.3 1-2 2-2h1.5A3.5 3.5 0 0 0 21 11.5C21 6.8 17 3 12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7.6" cy="12.4" r="1.25" fill="currentColor"/><circle cx="10" cy="7.9" r="1.25" fill="currentColor"/><circle cx="15" cy="7.9" r="1.25" fill="currentColor"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V5.5l10-2V15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.3" cy="17" r="2.7" fill="currentColor"/><circle cx="16.3" cy="15" r="2.7" fill="currentColor"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10.5 9.5 15.5 12 10.5 14.5z" fill="currentColor"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M6 8v8M18 8v8M6 12h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+</defs></svg>
+<canvas id="snow" aria-hidden="true"></canvas>
 <div class="app">
   <section class="stage">
     <div class="video-wrap">
       <div class="empty" id="empty"><b>＋ 추가</b>를 눌러<br>아이패드에 있는 영상이나 음악을 고르세요.</div>
-      <video id="v" playsinline controls hidden></video>
+      <video id="v" playsinline hidden></video>
       <div class="cover-view" id="coverView" hidden>
-        <div class="cover-art"><img id="coverImg" alt="" hidden><span class="cover-glyph" id="coverGlyph">🎵</span></div>
+        <div class="cover-art"><img id="coverImg" alt="" hidden><svg class="g cover-glyph" id="coverGlyph"><use href="#i-music"/></svg></div>
       </div>
     </div>
-    <audio id="a" controls hidden></audio>
+    <audio id="a"></audio>
     <div class="now" id="now"></div>
+    <div class="bar" id="bar" hidden>
+      <span id="curT">0:00</span>
+      <div class="track" id="track"><div class="fill" id="fill"></div></div>
+      <span id="durT">0:00</span>
+    </div>
     <div class="controls">
-      <div class="group">
-        <button id="prev" title="이전">⏮</button>
-        <button id="play" title="재생/일시정지">▶︎</button>
-        <button id="next" title="다음">⏭</button>
+      <div class="transport">
+        <button id="prev" class="tbtn" aria-label="이전"><svg class="g"><use href="#i-prev"/></svg></button>
+        <button id="play" class="tbtn play" aria-label="재생/일시정지"><svg class="g"><use id="playUse" href="#i-play"/></svg></button>
+        <button id="next" class="tbtn" aria-label="다음"><svg class="g"><use href="#i-next"/></svg></button>
       </div>
-      <div class="group">
-        <span class="label">반복</span>
-        <button id="repAll" class="on">전체</button>
-        <button id="repOne">한 개</button>
-        <button id="shuffle">셔플</button>
-      </div>
-      <div class="group">
-        <span class="label">구간</span>
-        <button id="setA">A</button>
-        <button id="setB">B</button>
-        <button id="clearAB">해제</button>
-        <button id="clip" title="이 구간을 클립으로 저장">✂️ 클립</button>
-      </div>
-      <div class="group">
-        <span class="label">속도</span>
-        <select id="rate">
-          <option>0.5</option><option>0.75</option><option selected>1</option>
-          <option>1.25</option><option>1.5</option><option>2</option>
-        </select>
+      <div class="chips">
+        <div class="group">
+          <span class="label">반복</span>
+          <button id="repAll" class="on">전체</button>
+          <button id="repOne">한 개</button>
+          <button id="shuffle">셔플</button>
+        </div>
+        <div class="group">
+          <span class="label">구간</span>
+          <button id="setA">A</button>
+          <button id="setB">B</button>
+          <button id="clearAB">해제</button>
+          <button id="clip" class="ic-btn" title="이 구간을 클립으로 저장"><svg class="g ci"><use href="#i-clip"/></svg>클립</button>
+        </div>
+        <div class="group">
+          <span class="label">속도</span>
+          <select id="rate">
+            <option>0.5</option><option>0.75</option><option selected>1</option>
+            <option>1.25</option><option>1.5</option><option>2</option>
+          </select>
+        </div>
       </div>
     </div>
   </section>
@@ -166,14 +212,14 @@
   <aside class="side">
     <div class="side-head">
       <select id="folderSel" aria-label="폴더"></select>
-      <button id="folderMenu" title="폴더 관리">📁 ⋯</button>
-      <button id="themeBtn" title="테마">🎨</button>
-      <button id="appLockBtn" title="앱 잠금">🔒</button>
+      <button id="folderMenu" class="ic-btn" title="폴더 관리"><svg class="g ci"><use href="#i-folder"/></svg>⋯</button>
+      <button id="themeBtn" class="iconbtn" title="테마"><svg class="g"><use href="#i-palette"/></svg></button>
+      <button id="appLockBtn" class="iconbtn" title="앱 잠금"><svg class="g"><use id="lockUse" href="#i-lock"/></svg></button>
     </div>
     <ul class="list" id="list"></ul>
     <div class="side-actions">
-      <button class="primary" id="add">＋ 추가</button>
-      <button id="playFolder">▶︎ 이 폴더 재생</button>
+      <button class="primary ic-btn" id="add"><svg class="g ci"><use href="#i-plus"/></svg>추가</button>
+      <button id="playFolder" class="ic-btn"><svg class="g ci"><use href="#i-play"/></svg>이 폴더 재생</button>
     </div>
     <div class="foot" id="foot"></div>
     <input type="file" id="file" accept="video/*,audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.oga,.opus,.aif,.aiff,.mp4,.m4v,.mov,.webm,.mkv" multiple>
@@ -200,7 +246,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v10 · 2026-12-01';
+  const VERSION = 'v11 · 2026-12-01';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -595,9 +641,10 @@
     if (l) { f.lock = l; } else { f.lock = null; toast('폴더 비밀번호가 해제됐어요'); }
     saveFolders(); render();
   }
+  function setPlayIcon(playing) { $('playUse').setAttribute('href', playing ? '#i-pause' : '#i-play'); }
   function stopPlayback() {
     [v, a].forEach(el => { el.pause(); el.removeAttribute('src'); el.load(); });
-    $('play').textContent = '▶︎';
+    setPlayIcon(false); updateBar();
     state.curId = null; state.playing = null; state.order = []; state.a = state.b = null;
     updateMediaSession();
   }
@@ -629,7 +676,7 @@
     const list = $('list'); list.innerHTML = '';
     const locked = isLocked(f);
     $('add').disabled = $('playFolder').disabled = locked;
-    $('appLockBtn').textContent = state.appLock ? '🔒' : '🔓';
+    $('lockUse').setAttribute('href', state.appLock ? '#i-lock' : '#i-unlock');
     if (locked) {
       list.innerHTML = '<li class="locked-folder"><div style="font-size:36px">🔒</div><div>잠긴 폴더예요</div><button class="primary" id="unlockBtn">비밀번호 입력</button></li>';
       $('unlockBtn').onclick = () => unlockFolder(f);
@@ -645,12 +692,12 @@
         <button data-a="more" title="더보기">⋯</button>`;
       const thumb = li.querySelector('.thumb'), curl = displayCoverUrl(it, f);
       if (curl) { const im = document.createElement('img'); im.src = curl; thumb.appendChild(im); }
-      else thumb.textContent = it.clipOf ? '✂️' : (kindOf(it) === 'audio' ? '🎵' : '🎬');
+      else thumb.innerHTML = `<svg class="g"><use href="#i-${it.clipOf ? 'clip' : (kindOf(it) === 'audio' ? 'music' : 'film')}"/></svg>`;
       const nm = li.querySelector('.name'); nm.textContent = it.name;
       if (it.clipOf) {
         const r = document.createElement('small');
         r.style.cssText = 'color:var(--muted); margin-left:6px; font-variant-numeric:tabular-nums';
-        r.textContent = `✂️${fmt(it.start)}~${fmt(it.end)}`;
+        r.textContent = `${fmt(it.start)}~${fmt(it.end)}`;
         nm.appendChild(r);
       }
       nm.onclick = () => playVideo(state.view, id);
@@ -680,9 +727,10 @@
       const url = displayCoverUrl(cur, pf), im = $('coverImg'), g = $('coverGlyph');
       if (url) { im.src = url; im.hidden = false; g.hidden = true; } else { im.hidden = true; g.hidden = false; }
     }
+    $('bar').hidden = !cur;
     const now = $('now'); now.textContent = '';
     if (cur) {
-      now.textContent = (cur.clipOf ? '✂️ ' : curKind === 'audio' ? '🎵 ' : '▶ ') + cur.name + ' ';
+      now.textContent = cur.name + ' ';
       const sm = document.createElement('small');
       sm.textContent = '· ' + (pf?.name ?? '') + (cur.clipOf ? ` · ${fmt(cur.start)}~${fmt(cur.end)}` : '');
       now.appendChild(sm);
@@ -885,7 +933,7 @@
     else media.addEventListener('loadedmetadata', seek, { once: true });
     if (autoplay) media.play().catch(() => {});
     try { localStorage.setItem('lp-cur', JSON.stringify({ folder: folderId, id })); } catch (e) {}
-    render(); updateMediaSession();
+    render(); updateBar(); updateMediaSession();
   }
   function step(dir) {
     if (!state.playing || !state.order.length) {
@@ -918,12 +966,46 @@
       if (state.a != null && state.b != null && media.currentTime >= state.b) media.currentTime = state.a;
       else if (state.winEnd != null && media.currentTime >= state.winEnd) onItemEnd();
     });
-    el.addEventListener('play', () => { if (el === media) { $('play').textContent = '⏸'; setPlayState('playing'); } });
-    el.addEventListener('pause', () => { if (el === media) { $('play').textContent = '▶︎'; setPlayState('paused'); } });
+    el.addEventListener('play', () => { if (el === media) { setPlayIcon(true); setPlayState('playing'); } });
+    el.addEventListener('pause', () => { if (el === media) { setPlayIcon(false); setPlayState('paused'); } });
+    el.addEventListener('timeupdate', () => { if (el === media) updateBar(); });
+    el.addEventListener('loadedmetadata', () => { if (el === media) updateBar(); });
+    el.addEventListener('durationchange', () => { if (el === media) updateBar(); });
     el.addEventListener('ratechange', saveSettings);
     el.addEventListener('error', () => { if (el === media && state.curId) toast('이 파일은 재생할 수 없는 형식이에요'); });
   });
   function setPlayState(s) { if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = s; } catch (e) {} }
+
+  // ---------- progress bar (custom; window-aware for clips) ----------
+  function barRange() {
+    const s = state.winStart || 0;
+    let e = (state.winEnd != null) ? state.winEnd : (isFinite(media.duration) ? media.duration : 0);
+    if (!(e > s)) e = s + 0.01;
+    return { s, e, len: e - s };
+  }
+  function updateBar() {
+    if (!state.curId) { $('fill').style.width = '0%'; $('curT').textContent = $('durT').textContent = '0:00'; return; }
+    const { s, e, len } = barRange();
+    const t = Math.min(Math.max(media.currentTime - s, 0), len);
+    $('fill').style.width = (len ? (t / len) * 100 : 0) + '%';
+    $('curT').textContent = fmt(t);
+    $('durT').textContent = fmt(len);
+  }
+  (function () {
+    const track = $('track'); let dragging = false;
+    const seek = clientX => {
+      if (!state.curId) return;
+      const r = track.getBoundingClientRect();
+      const ratio = Math.min(Math.max((clientX - r.left) / r.width, 0), 1);
+      const { s, len } = barRange();
+      try { media.currentTime = s + ratio * len; } catch (e) {}
+      updateBar();
+    };
+    track.addEventListener('pointerdown', e => { dragging = true; try { track.setPointerCapture(e.pointerId); } catch (x) {} seek(e.clientX); });
+    track.addEventListener('pointermove', e => { if (dragging) seek(e.clientX); });
+    track.addEventListener('pointerup', () => { dragging = false; });
+    track.addEventListener('pointercancel', () => { dragging = false; });
+  })();
 
   $('play').onclick = () => {
     if (!state.curId) return step(1);
@@ -1088,6 +1170,24 @@
       } catch (e) {}
     });
   }
+
+  // a spoonful of Christmas: gentle falling snow behind everything
+  (function () {
+    var c = document.getElementById('snow'); if (!c || !c.getContext) return;
+    var x = c.getContext('2d'), dpr = Math.min(window.devicePixelRatio || 1, 2), W = 0, H = 0, F = [], raf = 0;
+    var reduce = false; try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+    function size() { W = c.width = Math.floor(innerWidth * dpr); H = c.height = Math.floor(innerHeight * dpr); }
+    function mk() { return { x: Math.random() * W, y: Math.random() * H, r: (Math.random() * 1.3 + 0.6) * dpr,
+      vy: (Math.random() * 0.45 + 0.18) * dpr, vx: (Math.random() * 0.3 - 0.15) * dpr, a: Math.random() * 0.4 + 0.2, p: Math.random() * 6.28 }; }
+    function initSnow() { size(); var n = Math.round(Math.min(44, innerWidth / 28)); F = []; for (var i = 0; i < n; i++) F.push(mk()); if (reduce) paint(); }
+    function paint() { x.clearRect(0, 0, W, H); x.fillStyle = '#ffffff';
+      for (var i = 0; i < F.length; i++) { var f = F[i]; x.globalAlpha = f.a; x.beginPath(); x.arc(f.x, f.y, f.r, 0, 6.283); x.fill(); } x.globalAlpha = 1; }
+    function stepSnow() { for (var i = 0; i < F.length; i++) { var f = F[i]; f.p += 0.01; f.y += f.vy; f.x += f.vx + Math.sin(f.p) * 0.3 * dpr;
+      if (f.y > H + 4) { f.y = -4; f.x = Math.random() * W; } if (f.x < -4) f.x = W + 4; else if (f.x > W + 4) f.x = -4; } paint(); raf = requestAnimationFrame(stepSnow); }
+    initSnow(); addEventListener('resize', initSnow);
+    if (!reduce) { raf = requestAnimationFrame(stepSnow);
+      document.addEventListener('visibilitychange', function () { cancelAnimationFrame(raf); if (!document.hidden) raf = requestAnimationFrame(stepSnow); }); }
+  })();
 })();
 </script>
 </body>
