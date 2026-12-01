@@ -6,9 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="반복재생">
+<meta name="apple-mobile-web-app-title" content="Loop Player">
 <meta name="theme-color" content="#111318">
-<title>반복 플레이어</title>
+<title>Loop Player</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -58,8 +58,16 @@
   /* progress bar */
   .bar { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .bar[hidden] { display: none; }
-  .track { flex: 1; height: 7px; border-radius: 999px; background: var(--panel2); overflow: hidden; cursor: pointer; touch-action: none; }
-  .track .fill { height: 100%; width: 0; background: var(--accent); pointer-events: none; }
+  .track { position: relative; flex: 1; height: 7px; border-radius: 999px; background: var(--panel2); overflow: hidden; cursor: pointer; touch-action: none; }
+  .track .region { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--accent); opacity: .3;
+    pointer-events: none; transition: left .15s, width .15s; }
+  .track .fill { position: absolute; top: 0; left: 0; height: 100%; width: 0; background: var(--accent); pointer-events: none; }
+  /* clip panel — slides open smoothly */
+  .clipbar { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .28s ease, opacity .22s ease; }
+  .clipbar.open { max-height: 160px; opacity: 1; }
+  .clipbar-in { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding-top: 6px; }
+  .cliprange { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 1px; }
+  #clipToggle.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   /* transport + chips */
   .controls { display: flex; flex-direction: column; gap: 14px; align-items: center; }
   .transport { display: flex; align-items: center; justify-content: center; gap: 20px; }
@@ -133,7 +141,7 @@
     justify-content: center; padding: 16px; }
   .lock[hidden] { display: none; }
   .lock-box { width: 100%; max-width: 340px; text-align: center; display: flex; flex-direction: column; gap: 12px; }
-  .lock-icon { font-size: 44px; }
+  svg.lock-icon { width: 46px; height: 46px; margin: 0 auto; color: var(--accent); }
   .lock-box h3 { margin: 0; font-size: 19px; }
   .lock-msg { margin: 0; min-height: 1.4em; color: var(--muted); font-size: 14px; }
   .lock-msg.err { color: var(--danger); }
@@ -165,7 +173,7 @@
 <div class="app">
   <section class="stage">
     <div class="video-wrap">
-      <div class="empty" id="empty"><b>＋ 추가</b>를 눌러<br>아이패드에 있는 영상이나 음악을 고르세요.</div>
+      <div class="empty" id="empty">Tap <b>＋ Add</b><br>to choose a video or song on your iPad.</div>
       <video id="v" playsinline hidden></video>
       <div class="cover-view" id="coverView" hidden>
         <div class="cover-art"><img id="coverImg" alt="" hidden><svg class="g cover-glyph" id="coverGlyph"><use href="#i-music"/></svg></div>
@@ -175,35 +183,42 @@
     <div class="now" id="now"></div>
     <div class="bar" id="bar" hidden>
       <span id="curT">0:00</span>
-      <div class="track" id="track"><div class="fill" id="fill"></div></div>
+      <div class="track" id="track"><div class="region" id="region"></div><div class="fill" id="fill"></div></div>
       <span id="durT">0:00</span>
     </div>
     <div class="controls">
       <div class="transport">
-        <button id="prev" class="tbtn" aria-label="이전"><svg class="g"><use href="#i-prev"/></svg></button>
-        <button id="play" class="tbtn play" aria-label="재생/일시정지"><svg class="g"><use id="playUse" href="#i-play"/></svg></button>
-        <button id="next" class="tbtn" aria-label="다음"><svg class="g"><use href="#i-next"/></svg></button>
+        <button id="prev" class="tbtn" aria-label="Previous"><svg class="g"><use href="#i-prev"/></svg></button>
+        <button id="play" class="tbtn play" aria-label="Play/Pause"><svg class="g"><use id="playUse" href="#i-play"/></svg></button>
+        <button id="next" class="tbtn" aria-label="Next"><svg class="g"><use href="#i-next"/></svg></button>
       </div>
       <div class="chips">
         <div class="group">
-          <span class="label">반복</span>
-          <button id="repAll" class="on">전체</button>
-          <button id="repOne">한 개</button>
-          <button id="shuffle">셔플</button>
+          <span class="label">Repeat</span>
+          <button id="repAll" class="on">All</button>
+          <button id="repOne">One</button>
+          <button id="shuffle">Shuffle</button>
         </div>
+        <button id="clipToggle" class="ic-btn" aria-expanded="false" title="Make a clip from a range"><svg class="g ci"><use href="#i-clip"/></svg>Clip</button>
         <div class="group">
-          <span class="label">구간</span>
-          <button id="setA">A</button>
-          <button id="setB">B</button>
-          <button id="clearAB">해제</button>
-          <button id="clip" class="ic-btn" title="이 구간을 클립으로 저장"><svg class="g ci"><use href="#i-clip"/></svg>클립</button>
-        </div>
-        <div class="group">
-          <span class="label">속도</span>
+          <span class="label">Speed</span>
           <select id="rate">
             <option>0.5</option><option>0.75</option><option selected>1</option>
             <option>1.25</option><option>1.5</option><option>2</option>
           </select>
+        </div>
+      </div>
+      <div class="clipbar" id="clipbar">
+        <div class="clipbar-in">
+          <span class="label">Set a range, then save</span>
+          <div class="group">
+            <button id="setA">A</button>
+            <button id="setB">B</button>
+            <button id="clearAB">Clear</button>
+          </div>
+          <span class="cliprange" id="clipRange"></span>
+          <button id="clip" class="primary ic-btn"><svg class="g ci"><use href="#i-clip"/></svg>Save clip</button>
+          <button id="clipCancel">Cancel</button>
         </div>
       </div>
     </div>
@@ -211,15 +226,15 @@
 
   <aside class="side">
     <div class="side-head">
-      <select id="folderSel" aria-label="폴더"></select>
-      <button id="folderMenu" class="ic-btn" title="폴더 관리"><svg class="g ci"><use href="#i-folder"/></svg>⋯</button>
-      <button id="themeBtn" class="iconbtn" title="테마"><svg class="g"><use href="#i-palette"/></svg></button>
-      <button id="appLockBtn" class="iconbtn" title="앱 잠금"><svg class="g"><use id="lockUse" href="#i-lock"/></svg></button>
+      <select id="folderSel" aria-label="Folder"></select>
+      <button id="folderMenu" class="ic-btn" title="Folders"><svg class="g ci"><use href="#i-folder"/></svg>⋯</button>
+      <button id="themeBtn" class="iconbtn" title="Theme"><svg class="g"><use href="#i-palette"/></svg></button>
+      <button id="appLockBtn" class="iconbtn" title="App lock"><svg class="g"><use id="lockUse" href="#i-lock"/></svg></button>
     </div>
     <ul class="list" id="list"></ul>
     <div class="side-actions">
-      <button class="primary ic-btn" id="add"><svg class="g ci"><use href="#i-plus"/></svg>추가</button>
-      <button id="playFolder" class="ic-btn"><svg class="g ci"><use href="#i-play"/></svg>이 폴더 재생</button>
+      <button class="primary ic-btn" id="add"><svg class="g ci"><use href="#i-plus"/></svg>Add</button>
+      <button id="playFolder" class="ic-btn"><svg class="g ci"><use href="#i-play"/></svg>Play folder</button>
     </div>
     <div class="foot" id="foot"></div>
     <input type="file" id="file" accept="video/*,audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.oga,.opus,.aif,.aiff,.mp4,.m4v,.mov,.webm,.mkv" multiple>
@@ -230,27 +245,27 @@
 <div class="toast" id="toast"></div>
 <div class="lock" id="lock" hidden>
   <div class="lock-box">
-    <div class="lock-icon">🔒</div>
+    <svg class="g lock-icon"><use href="#i-lock"/></svg>
     <h3 id="lockTitle"></h3>
     <p class="lock-msg" id="lockMsg"></p>
     <form id="lockForm">
-      <input id="lockInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="비밀번호">
-      <button class="primary" type="submit">확인</button>
+      <input id="lockInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Password">
+      <button class="primary" type="submit">OK</button>
     </form>
     <div class="lock-links">
-      <button type="button" id="lockCancel">취소</button>
-      <button type="button" id="lockForgot">비밀번호를 잊었어요</button>
+      <button type="button" id="lockCancel">Cancel</button>
+      <button type="button" id="lockForgot">Forgot password</button>
     </div>
   </div>
 </div>
 
 <script>
 (() => {
-  const VERSION = 'v11 · 2026-12-01';
+  const VERSION = 'v12 · 2026-12-01';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
-  const THEMES = [['midnight', '미드나잇'], ['cocoa', '코코아'], ['pine', '파인']];
+  const THEMES = [['midnight', 'Midnight'], ['cocoa', 'Cocoa'], ['pine', 'Pine']];
   function currentTheme() { return document.documentElement.getAttribute('data-theme') || 'midnight'; }
   function setTheme(t) {
     if (t === 'midnight') document.documentElement.removeAttribute('data-theme');
@@ -260,8 +275,8 @@
   try { const t0 = localStorage.getItem('lp-theme'); if (t0 === 'cocoa' || t0 === 'pine') document.documentElement.setAttribute('data-theme', t0); } catch (e) {}
   $('themeBtn').onclick = () => {
     const cur = currentTheme();
-    sheet('테마 선택', THEMES.map(([id, name]) => ({
-      label: (id === cur ? '✓ ' : '') + name, run: () => { setTheme(id); toast(name + ' 테마'); },
+    sheet('Theme', THEMES.map(([id, name]) => ({
+      label: (id === cur ? '✓ ' : '') + name, run: () => { setTheme(id); toast(name + ' theme'); },
     })));
   };
 
@@ -362,7 +377,7 @@
       b.onclick = () => { closeSheet(); o.run(); };
       s.appendChild(b);
     }
-    const c = document.createElement('button'); c.className = 'cancel'; c.textContent = '취소';
+    const c = document.createElement('button'); c.className = 'cancel'; c.textContent = 'Cancel';
     c.onclick = () => closeSheet(true); s.appendChild(c);
     $('sheetBg').hidden = false;
   }
@@ -378,18 +393,18 @@
     return new Promise(resolve => {
       sheetClose = null; sheetDismissable = false;
       const s = $('sheet'); s.innerHTML = '';
-      const h = document.createElement('h3'); h.textContent = '🔑 복구 코드';
+      const h = document.createElement('h3'); h.textContent = '🔑 Recovery code';
       const p = document.createElement('p');
       p.style.cssText = 'margin:0 4px;color:var(--muted);font-size:14px;line-height:1.6';
-      p.textContent = '비밀번호를 잊으면 이 코드로 풀 수 있어요. 지금 캡처하거나 안전한 곳에 적어 두세요. 이 코드는 다시 볼 수 없어요.';
+      p.textContent = 'If you forget your password, this code unlocks it. Capture it now or write it somewhere safe. You won\u2019t see it again.';
       const codeEl = document.createElement('div'); codeEl.textContent = code;
       codeEl.style.cssText = 'font:600 22px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:2px;text-align:center;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px;-webkit-user-select:all;user-select:all;word-break:break-all';
-      const copy = document.createElement('button'); copy.textContent = '📋 복사';
+      const copy = document.createElement('button'); copy.textContent = '📋 Copy';
       copy.onclick = async () => {
-        try { await navigator.clipboard.writeText(code); toast('복사했어요'); }
-        catch (e) { toast('코드를 길게 눌러 복사하세요'); }
+        try { await navigator.clipboard.writeText(code); toast('Copied'); }
+        catch (e) { toast('Press and hold the code to copy'); }
       };
-      const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = '저장했어요';
+      const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = 'I saved it';
       ok.onclick = () => { closeSheet(); resolve(); };
       s.append(h, p, codeEl, copy, ok);
       $('sheetBg').hidden = false;
@@ -400,7 +415,7 @@
     const n = prompt(title, cur ?? '');
     if (n == null) return null;
     const t = n.trim();
-    if (!t) { toast('이름이 비어 있어요'); return null; }
+    if (!t) { toast('Name is empty'); return null; }
     return t;
   }
 
@@ -447,20 +462,20 @@
     const it = state.videos.get(id); if (!it) return;
     it.cover = await shrinkImage(file); clearCoverUrl(it);
     render(); if (state.curId === id) updateMediaSession();
-    try { await saveVideo(it); toast('커버를 지정했어요'); } catch (e) { toast('저장 실패: 공간이 부족할 수 있어요'); }
+    try { await saveVideo(it); toast('Cover set'); } catch (e) { toast('Could not save (storage may be full)'); }
   }
   async function removeTrackCover(id) {
     const it = state.videos.get(id); if (!it) return;
     it.cover = null; clearCoverUrl(it); render(); if (state.curId === id) updateMediaSession();
-    try { await saveVideo(it); toast('커버를 제거했어요'); } catch (e) {}
+    try { await saveVideo(it); toast('Cover removed'); } catch (e) {}
   }
   async function setFolderCover(f) {
     const file = await pickImage(); if (!file) return;
     f.cover = await shrinkImage(file); clearCoverUrl(f);
-    saveFolders(); render(); updateMediaSession(); toast('앨범 커버를 지정했어요');
+    saveFolders(); render(); updateMediaSession(); toast('Album cover set');
   }
   function removeFolderCover(f) {
-    f.cover = null; clearCoverUrl(f); saveFolders(); render(); updateMediaSession(); toast('앨범 커버를 제거했어요');
+    f.cover = null; clearCoverUrl(f); saveFolders(); render(); updateMediaSession(); toast('Album cover removed');
   }
 
   // ---------- lock-screen / control-center integration ----------
@@ -533,7 +548,7 @@
         const r = verify ? await verify(pw) : true;
         busy = false;
         if (r === true) return done(pw);
-        m.textContent = r || '비밀번호가 틀렸어요'; m.classList.add('err');
+        m.textContent = r || 'Wrong password'; m.classList.add('err');
         inp.value = ''; inp.focus();
       };
       $('lockCancel').onclick = () => done(null);
@@ -541,44 +556,44 @@
     });
   }
   async function newSecret(what) {
-    const p1 = await askSecret({ title: `${what} 새 비밀번호`, msg: '4자 이상 (숫자나 문자)',
-      verify: pw => pw.length >= 4 || '4자 이상 입력해 주세요' });
+    const p1 = await askSecret({ title: `New ${what} password`, msg: 'At least 4 characters',
+      verify: pw => pw.length >= 4 || 'Enter at least 4 characters' });
     if (!p1) return null;
-    const p2 = await askSecret({ title: '한 번 더 입력해 주세요', verify: pw => pw === p1 || '처음 입력한 것과 달라요' });
+    const p2 = await askSecret({ title: 'Enter it once more', verify: pw => pw === p1 || 'Doesn\u2019t match the first entry' });
     if (!p2) return null;
     const code = genRecoveryCode();
     const p = await hashPw(p1), r = await hashPw(normCode(code));
     await showCode(code);
     return { salt: p.salt, hash: p.hash, rsalt: r.salt, rhash: r.hash };
   }
-  const confirmCurrent = (title, lock) => askSecret({ title, msg: '현재 비밀번호를 입력해 주세요',
-    verify: async pw => (await checkPw(pw, lock)) || '비밀번호가 틀렸어요' });
+  const confirmCurrent = (title, lock) => askSecret({ title, msg: 'Enter your current password',
+    verify: async pw => (await checkPw(pw, lock)) || 'Wrong password' });
 
   // app lock
   async function showAppLock() {
     if (!state.appLock) return;
     media.pause();
-    await askSecret({ title: '반복 플레이어', msg: '비밀번호를 입력해 주세요', cancel: false, forgot: forgotApp,
-      verify: async pw => (await checkPw(pw, state.appLock)) || '비밀번호가 틀렸어요' });
+    await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp,
+      verify: async pw => (await checkPw(pw, state.appLock)) || 'Wrong password' });
   }
   function forgotApp() {
-    sheet('비밀번호를 잊으셨나요?', [
-      { label: '🔑 복구 코드로 풀기', run: recoverApp },
-      { label: '🗑 전부 삭제하고 초기화', danger: true, run: () => {
-          if (confirm('앱에 저장된 영상과 폴더를 모두 지우고 처음 상태로 초기화할까요?')
-            && confirm('정말로 전부 지울까요? 되돌릴 수 없어요.')) return wipeAll();
+    sheet('Forgot your password?', [
+      { label: '🔑 Unlock with recovery code', run: recoverApp },
+      { label: '🗑 Erase everything & reset', danger: true, run: () => {
+          if (confirm('Erase all saved media and folders and reset the app?')
+            && confirm('Really erase everything? This cannot be undone.')) return wipeAll();
           showAppLock();
         } },
     ], { onClose: showAppLock });
   }
   async function recoverApp() {
-    const code = await askSecret({ title: '🔑 복구 코드 입력', msg: '비밀번호를 설정할 때 저장한 복구 코드를 입력해 주세요',
-      verify: async c => (await checkRecovery(c, state.appLock)) || '복구 코드가 맞지 않아요' });
+    const code = await askSecret({ title: '🔑 Enter recovery code', msg: 'Enter the recovery code you saved when setting the password',
+      verify: async c => (await checkRecovery(c, state.appLock)) || 'Recovery code does not match' });
     if (!code) return showAppLock();
-    toast('복구됐어요. 새 비밀번호를 설정해 주세요.');
-    const l = await newSecret('앱');
+    toast('Recovered. Set a new password.');
+    const l = await newSecret('App');
     if (l) { state.appLock = l; saveSecurity(); }
-    else { state.appLock = null; saveSecurity(); toast('앱 비밀번호가 해제됐어요'); }
+    else { state.appLock = null; saveSecurity(); toast('App password removed'); }
     document.body.classList.remove('booting');
   }
   function wipeAll() {
@@ -589,21 +604,21 @@
   }
   $('appLockBtn').onclick = () => {
     if (!state.appLock) {
-      return sheet('앱 잠금', [{ label: '🔒 앱 비밀번호 설정', run: async () => {
-        const l = await newSecret('앱'); if (!l) return;
-        state.appLock = l; saveSecurity(); toast('앱 비밀번호를 설정했어요');
+      return sheet('App lock', [{ label: '🔒 Set app password', run: async () => {
+        const l = await newSecret('App'); if (!l) return;
+        state.appLock = l; saveSecurity(); toast('App password set');
       } }]);
     }
-    sheet('앱 잠금 (켜짐)', [
-      { label: '🔒 지금 잠그기', run: () => relock() },
-      { label: '🔑 앱 비밀번호 변경', run: async () => {
-          if (!await confirmCurrent('앱 비밀번호 변경', state.appLock)) return;
-          const l = await newSecret('앱'); if (!l) return;
-          state.appLock = l; saveSecurity(); toast('앱 비밀번호를 바꿨어요');
+    sheet('App lock (on)', [
+      { label: '🔒 Lock now', run: () => relock() },
+      { label: '🔑 Change app password', run: async () => {
+          if (!await confirmCurrent('Change app password', state.appLock)) return;
+          const l = await newSecret('App'); if (!l) return;
+          state.appLock = l; saveSecurity(); toast('App password changed');
         } },
-      { label: '🔓 앱 비밀번호 해제', danger: true, run: async () => {
-          if (!await confirmCurrent('앱 비밀번호 해제', state.appLock)) return;
-          state.appLock = null; saveSecurity(); toast('앱 비밀번호를 해제했어요');
+      { label: '🔓 Remove app password', danger: true, run: async () => {
+          if (!await confirmCurrent('Remove app password', state.appLock)) return;
+          state.appLock = null; saveSecurity(); toast('App password removed');
         } },
     ]);
   };
@@ -611,34 +626,34 @@
   // folder lock
   async function unlockFolder(f) {
     if (!isLocked(f)) return true;
-    const ok = await askSecret({ title: `🔒 ${f.name}`, msg: '폴더 비밀번호를 입력해 주세요', forgot: () => forgotFolder(f),
-      verify: async pw => (await checkPw(pw, f.lock)) || '비밀번호가 틀렸어요' });
+    const ok = await askSecret({ title: f.name, msg: 'Enter the folder password', forgot: () => forgotFolder(f),
+      verify: async pw => (await checkPw(pw, f.lock)) || 'Wrong password' });
     if (!ok) return false;
     state.unlocked.add(f.id); render();
     return true;
   }
   function forgotFolder(f) {
-    sheet('비밀번호를 잊으셨나요?', [
-      { label: '🔑 복구 코드로 풀기', run: () => recoverFolder(f) },
-      { label: `🗑 폴더와 영상 ${f.items.length}개 삭제`, danger: true, run: () => {
-          if (!confirm(`"${f.name}" 폴더와 안의 영상 ${f.items.length}개를 삭제할까요? 되돌릴 수 없어요.`)) return;
+    sheet('Forgot your password?', [
+      { label: '🔑 Unlock with recovery code', run: () => recoverFolder(f) },
+      { label: `🗑 Delete folder and ${f.items.length} item(s)`, danger: true, run: () => {
+          if (!confirm(`Delete "${f.name}" and its ${f.items.length} item(s)? This cannot be undone.`)) return;
           removeVideos([...f.items]);
           state.folders = state.folders.filter(x => x !== f);
-          if (!state.folders.length) state.folders.push({ id: uid(), name: '기본 폴더', items: [] });
+          if (!state.folders.length) state.folders.push({ id: uid(), name: 'Library', items: [] });
           if (state.playing === f.id) state.playing = null;
           state.view = state.folders[0].id;
-          saveFolders(); saveSettings(); render(); toast('폴더를 삭제했어요');
+          saveFolders(); saveSettings(); render(); toast('Folder deleted');
         } },
     ]);
   }
   async function recoverFolder(f) {
-    const code = await askSecret({ title: `🔑 ${f.name} 복구 코드`, msg: '폴더 비밀번호를 설정할 때 저장한 복구 코드를 입력해 주세요',
-      verify: async c => (await checkRecovery(c, f.lock)) || '복구 코드가 맞지 않아요' });
+    const code = await askSecret({ title: `${f.name} recovery code`, msg: 'Enter the recovery code you saved for this folder',
+      verify: async c => (await checkRecovery(c, f.lock)) || 'Recovery code does not match' });
     if (!code) return;
     state.unlocked.add(f.id); render();
-    toast('복구됐어요. 새 폴더 비밀번호를 설정해 주세요.');
-    const l = await newSecret('폴더');
-    if (l) { f.lock = l; } else { f.lock = null; toast('폴더 비밀번호가 해제됐어요'); }
+    toast('Recovered. Set a new folder password.');
+    const l = await newSecret('Folder');
+    if (l) { f.lock = l; } else { f.lock = null; toast('Folder password removed'); }
     saveFolders(); render();
   }
   function setPlayIcon(playing) { $('playUse').setAttribute('href', playing ? '#i-pause' : '#i-play'); }
@@ -678,18 +693,18 @@
     $('add').disabled = $('playFolder').disabled = locked;
     $('lockUse').setAttribute('href', state.appLock ? '#i-lock' : '#i-unlock');
     if (locked) {
-      list.innerHTML = '<li class="locked-folder"><div style="font-size:36px">🔒</div><div>잠긴 폴더예요</div><button class="primary" id="unlockBtn">비밀번호 입력</button></li>';
+      list.innerHTML = '<li class="locked-folder"><svg class="g" style="width:40px;height:40px"><use href="#i-lock"/></svg><div>Locked folder</div><button class="primary" id="unlockBtn">Enter password</button></li>';
       $('unlockBtn').onclick = () => unlockFolder(f);
     } else if (!f.items.length) {
-      list.innerHTML = '<li class="list-empty">이 폴더는 비어 있어요.<br>아래 <b>＋ 추가</b>로 넣거나, 다른 폴더의 항목을 ⋯ → 폴더 이동으로 옮겨 오세요.</li>';
+      list.innerHTML = '<li class="list-empty">This folder is empty.<br>Add with <b>＋ Add</b>, or move items here with ⋯ → Move to folder.</li>';
     }
     if (!locked) f.items.forEach((id, i) => {
       const it = state.videos.get(id); if (!it) return;
       const li = document.createElement('li');
       li.className = 'item' + (id === state.curId ? ' cur' : '');
       li.innerHTML = `<span class="idx">${i + 1}</span><span class="thumb"></span><span class="name"></span>
-        <button data-a="up" title="위로">↑</button><button data-a="down" title="아래로">↓</button>
-        <button data-a="more" title="더보기">⋯</button>`;
+        <button data-a="up" title="Up">↑</button><button data-a="down" title="Down">↓</button>
+        <button data-a="more" title="More">⋯</button>`;
       const thumb = li.querySelector('.thumb'), curl = displayCoverUrl(it, f);
       if (curl) { const im = document.createElement('img'); im.src = curl; thumb.appendChild(im); }
       else thumb.innerHTML = `<svg class="g"><use href="#i-${it.clipOf ? 'clip' : (kindOf(it) === 'audio' ? 'music' : 'film')}"/></svg>`;
@@ -707,8 +722,8 @@
 
     let total = 0; for (const it of state.videos.values()) total += it.blob ? it.blob.size : 0;
     $('foot').textContent = (state.videos.size
-      ? `전체 ${state.videos.size}개 · ${fmtSize(total)} · 기기에 저장됨 (오프라인 재생 가능)`
-      : '영상은 이 아이패드 안에만 저장돼요. 인터넷 없이도 재생됩니다.') + ' · ' + VERSION;
+      ? `${state.videos.size} item${state.videos.size === 1 ? '' : 's'} · ${fmtSize(total)} · stored on device (offline)`
+      : 'Stored only on this iPad. Plays without internet.') + ' · ' + VERSION;
     $('repAll').classList.toggle('on', state.repeat === 'all');
     $('repOne').classList.toggle('on', state.repeat === 'one');
     $('shuffle').classList.toggle('on', state.shuffle);
@@ -722,7 +737,7 @@
     a.hidden = !(cur && curKind === 'audio');
     $('coverView').hidden = !(cur && curKind === 'audio');
     $('empty').hidden = !!cur;
-    $('empty').innerHTML = state.videos.size ? '목록에서 눌러 재생하세요.' : '<b>＋ 추가</b>를 눌러<br>아이패드의 영상·음악을 고르세요.';
+    $('empty').innerHTML = state.videos.size ? 'Tap an item to play.' : 'Tap <b>＋ Add</b><br>to choose a video or song on your iPad.';
     if (cur && curKind === 'audio') {
       const url = displayCoverUrl(cur, pf), im = $('coverImg'), g = $('coverGlyph');
       if (url) { im.src = url; im.hidden = false; g.hidden = true; } else { im.hidden = true; g.hidden = false; }
@@ -735,6 +750,7 @@
       sm.textContent = '· ' + (pf?.name ?? '') + (cur.clipOf ? ` · ${fmt(cur.start)}~${fmt(cur.end)}` : '');
       now.appendChild(sm);
     }
+    updateBar();
   }
 
   // ---------- video actions ----------
@@ -744,11 +760,11 @@
     else if (a === 'down' && i < f.items.length - 1) { [f.items[i], f.items[i + 1]] = [f.items[i + 1], f.items[i]]; changed(f); }
     else if (a === 'more') {
       sheet(it.name, [
-        { label: '✏️ 이름 바꾸기', run: () => renameVideo(id) },
-        { label: '🖼 커버 지정', run: () => setTrackCover(id) },
-        ...(it.cover ? [{ label: '🚫 커버 제거', run: () => removeTrackCover(id) }] : []),
-        { label: '📁 다른 폴더로 이동', disabled: state.folders.length < 2, run: () => moveVideo(id) },
-        { label: '🗑 삭제', danger: true, run: () => deleteVideo(id) },
+        { label: '✏️ Rename', run: () => renameVideo(id) },
+        { label: '🖼 Set cover', run: () => setTrackCover(id) },
+        ...(it.cover ? [{ label: '🚫 Remove cover', run: () => removeTrackCover(id) }] : []),
+        { label: '📁 Move to folder', disabled: state.folders.length < 2, run: () => moveVideo(id) },
+        { label: '🗑 Delete', danger: true, run: () => deleteVideo(id) },
       ]);
     }
   }
@@ -758,26 +774,26 @@
   }
   async function renameVideo(id) {
     const it = state.videos.get(id);
-    const n = askName('새 이름', it.name); if (!n || n === it.name) return;
+    const n = askName('New name', it.name); if (!n || n === it.name) return;
     it.name = n; render();
-    try { await saveVideo(it); toast('이름을 바꿨어요'); } catch (e) { toast('저장 실패: 다시 시도해 주세요'); }
+    try { await saveVideo(it); toast('Renamed'); } catch (e) { toast('Save failed, try again'); }
   }
   function moveVideo(id) {
     const src = viewF();
-    sheet('어느 폴더로 옮길까요?', state.folders.filter(f => f.id !== src.id).map(dst => ({
+    sheet('Move to which folder?', state.folders.filter(f => f.id !== src.id).map(dst => ({
       label: (dst.lock ? '🔒 ' : '📁 ') + dst.name,
       run: () => {
         src.items = src.items.filter(x => x !== id);
         dst.items.push(id);
         if (state.curId === id) state.playing = dst.id;
         buildOrder(); saveFolders(); render();
-        toast(`"${dst.name}"(으)로 옮겼어요`);
+        toast(`Moved to "${dst.name}"`);
       },
     })));
   }
   function deleteVideo(id) {
     const it = state.videos.get(id);
-    if (!confirm(`"${it.name}"을(를) 삭제할까요?\n아이패드 앱 저장소에서도 지워져요.`)) return;
+    if (!confirm(`Delete "${it.name}"?\nIt will also be removed from this app’s storage.`)) return;
     removeVideos([id]); render();
   }
   function removeVideos(ids) {
@@ -816,56 +832,56 @@
   $('folderMenu').onclick = () => {
     const f = viewF();
     if (isLocked(f)) {
-      return sheet(`🔒 ${f.name}`, [
-        { label: '🔓 비밀번호 입력해서 열기', run: () => unlockFolder(f) },
-        { label: '➕ 새 폴더 만들기', run: newFolder },
+      return sheet(`${f.name} (locked)`, [
+        { label: '🔓 Unlock with password', run: () => unlockFolder(f) },
+        { label: '➕ New folder', run: newFolder },
       ]);
     }
     const lockOpts = !f.lock
-      ? [{ label: '🔒 이 폴더에 비밀번호 걸기', run: async () => {
-          const l = await newSecret('폴더'); if (!l) return;
+      ? [{ label: '🔒 Lock this folder', run: async () => {
+          const l = await newSecret('Folder'); if (!l) return;
           f.lock = l; state.unlocked.add(f.id); saveFolders(); render();
-          toast('폴더 비밀번호를 설정했어요. 앱을 나가면 잠겨요');
+          toast('Folder locked. It re-locks when you leave the app.');
         } }]
       : [
-          { label: '🔒 지금 잠그기', run: () => {
+          { label: '🔒 Lock now', run: () => {
               state.unlocked.delete(f.id);
               if (state.playing === f.id) stopPlayback();
               render();
             } },
-          { label: '🔑 폴더 비밀번호 변경', run: async () => {
-              if (!await confirmCurrent('폴더 비밀번호 변경', f.lock)) return;
-              const l = await newSecret('폴더'); if (!l) return;
-              f.lock = l; saveFolders(); toast('폴더 비밀번호를 바꿨어요');
+          { label: '🔑 Change folder password', run: async () => {
+              if (!await confirmCurrent('Change folder password', f.lock)) return;
+              const l = await newSecret('Folder'); if (!l) return;
+              f.lock = l; saveFolders(); toast('Folder password changed');
             } },
-          { label: '🔓 폴더 비밀번호 해제', run: async () => {
-              if (!await confirmCurrent('폴더 비밀번호 해제', f.lock)) return;
-              f.lock = null; saveFolders(); render(); toast('폴더 비밀번호를 해제했어요');
+          { label: '🔓 Remove folder password', run: async () => {
+              if (!await confirmCurrent('Remove folder password', f.lock)) return;
+              f.lock = null; saveFolders(); render(); toast('Folder password removed');
             } },
         ];
-    sheet(`폴더: ${f.name}`, [
-      { label: '➕ 새 폴더 만들기', run: newFolder },
+    sheet(`Folder: ${f.name}`, [
+      { label: '➕ New folder', run: newFolder },
       ...lockOpts,
-      { label: '✏️ 이 폴더 이름 바꾸기', run: () => {
-          const n = askName('새 폴더 이름', f.name); if (!n) return;
-          f.name = n; saveFolders(); render(); updateMediaSession(); toast('폴더 이름을 바꿨어요');
+      { label: '✏️ Rename folder', run: () => {
+          const n = askName('New folder name', f.name); if (!n) return;
+          f.name = n; saveFolders(); render(); updateMediaSession(); toast('Folder renamed');
         } },
-      { label: '🖼 앨범 커버 지정', run: () => setFolderCover(f) },
-      ...(f.cover ? [{ label: '🚫 앨범 커버 제거', run: () => removeFolderCover(f) }] : []),
-      { label: '↕️ 폴더 순서: 위로', disabled: state.folders.indexOf(f) === 0, run: () => moveFolder(-1) },
-      { label: '↕️ 폴더 순서: 아래로', disabled: state.folders.indexOf(f) === state.folders.length - 1, run: () => moveFolder(1) },
-      { label: '🔤 영상 이름순 정렬', disabled: f.items.length < 2, run: () => {
+      { label: '🖼 Set album cover', run: () => setFolderCover(f) },
+      ...(f.cover ? [{ label: '🚫 Remove album cover', run: () => removeFolderCover(f) }] : []),
+      { label: '↕️ Move folder up', disabled: state.folders.indexOf(f) === 0, run: () => moveFolder(-1) },
+      { label: '↕️ Move folder down', disabled: state.folders.indexOf(f) === state.folders.length - 1, run: () => moveFolder(1) },
+      { label: '🔤 Sort by name', disabled: f.items.length < 2, run: () => {
           f.items.sort((x, y) => state.videos.get(x).name.localeCompare(state.videos.get(y).name, 'ko', { numeric: true }));
-          changed(f); toast('이름순으로 정렬했어요');
+          changed(f); toast('Sorted by name');
         } },
-      { label: '🗑 이 폴더 삭제', danger: true, disabled: state.folders.length < 2, run: deleteFolder },
+      { label: '🗑 Delete folder', danger: true, disabled: state.folders.length < 2, run: deleteFolder },
     ]);
   };
   function newFolder() {
-    const n = askName('새 폴더 이름', ''); if (!n) return;
+    const n = askName('New folder name', ''); if (!n) return;
     const f = { id: uid(), name: n, items: [] };
     state.folders.push(f); state.view = f.id;
-    saveFolders(); saveSettings(); render(); toast(`"${n}" 폴더를 만들었어요`);
+    saveFolders(); saveSettings(); render(); toast(`Created "${n}"`);
   }
   function moveFolder(dir) {
     const i = state.folders.indexOf(viewF()), j = i + dir;
@@ -880,19 +896,19 @@
       state.view = state.folders[0].id;
       saveFolders(); saveSettings(); render();
     };
-    if (!f.items.length) { finish(); return toast('폴더를 삭제했어요'); }
+    if (!f.items.length) { finish(); return toast('Folder deleted'); }
     const others = state.folders.filter(x => x !== f);
-    sheet(`"${f.name}" 안의 영상 ${f.items.length}개는 어떻게 할까요?`, [
-      ...others.map(o => ({ label: `📁 "${o.name}"(으)로 옮기고 폴더만 삭제`, run: () => {
+    sheet(`What about the ${f.items.length} item(s) in "${f.name}"?`, [
+      ...others.map(o => ({ label: `📁 Move to "${o.name}" and delete folder`, run: () => {
           o.items.push(...f.items);
           if (state.playing === f.id) state.playing = o.id;
           state.folders = state.folders.filter(x => x !== f);
           state.view = o.id; buildOrder(); saveFolders(); saveSettings(); render();
-          toast('폴더를 삭제하고 영상은 옮겼어요');
+          toast('Folder deleted, items moved');
         } })),
-      { label: '🗑 영상까지 모두 삭제', danger: true, run: () => {
-          if (!confirm(`영상 ${f.items.length}개를 완전히 삭제할까요?`)) return;
-          removeVideos([...f.items]); finish(); toast('폴더와 영상을 삭제했어요');
+      { label: '🗑 Delete folder and items', danger: true, run: () => {
+          if (!confirm(`Permanently delete ${f.items.length} item(s)?`)) return;
+          removeVideos([...f.items]); finish(); toast('Folder and items deleted');
         } },
     ]);
   }
@@ -915,7 +931,7 @@
   }
   function playVideo(folderId, id, autoplay = true) {
     const it = state.videos.get(id); if (!it || isLocked(folder(folderId))) return;
-    if (it.clipOf && !sourceOf(it)) return toast('이 클립의 원본이 없어요');
+    if (it.clipOf && !sourceOf(it)) return toast('The source of this clip is missing');
     const switched = state.playing !== folderId;
     state.playing = folderId; state.curId = id; state.a = state.b = null;
     state.winStart = it.clipOf ? (it.start || 0) : null;
@@ -938,7 +954,7 @@
   function step(dir) {
     if (!state.playing || !state.order.length) {
       const f = viewF(); if (isLocked(f)) return unlockFolder(f);
-      if (!f.items.length) return toast('이 폴더에 영상이 없어요');
+      if (!f.items.length) return toast('This folder is empty');
       state.playing = f.id; buildOrder();
       return playVideo(f.id, state.order[0]);
     }
@@ -972,7 +988,7 @@
     el.addEventListener('loadedmetadata', () => { if (el === media) updateBar(); });
     el.addEventListener('durationchange', () => { if (el === media) updateBar(); });
     el.addEventListener('ratechange', saveSettings);
-    el.addEventListener('error', () => { if (el === media && state.curId) toast('이 파일은 재생할 수 없는 형식이에요'); });
+    el.addEventListener('error', () => { if (el === media && state.curId) toast('This file format can’t be played'); });
   });
   function setPlayState(s) { if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = s; } catch (e) {} }
 
@@ -984,12 +1000,21 @@
     return { s, e, len: e - s };
   }
   function updateBar() {
-    if (!state.curId) { $('fill').style.width = '0%'; $('curT').textContent = $('durT').textContent = '0:00'; return; }
+    const reg = $('region');
+    if (!state.curId) { $('fill').style.width = '0%'; reg.style.width = '0%'; $('curT').textContent = $('durT').textContent = '0:00'; $('clipRange').textContent = ''; return; }
     const { s, e, len } = barRange();
     const t = Math.min(Math.max(media.currentTime - s, 0), len);
     $('fill').style.width = (len ? (t / len) * 100 : 0) + '%';
     $('curT').textContent = fmt(t);
     $('durT').textContent = fmt(len);
+    // selected A–B region highlight
+    if (state.a != null) {
+      const aPos = Math.min(Math.max((state.a - s) / len, 0), 1);
+      const bPos = state.b != null ? Math.min(Math.max((state.b - s) / len, 0), 1) : aPos;
+      reg.style.left = (aPos * 100) + '%';
+      reg.style.width = (Math.max(bPos - aPos, 0) * 100) + '%';
+      $('clipRange').textContent = fmt(state.a) + ' ~ ' + (state.b != null ? fmt(state.b) : '…');
+    } else { reg.style.width = '0%'; $('clipRange').textContent = ''; }
   }
   (function () {
     const track = $('track'); let dragging = false;
@@ -1018,62 +1043,73 @@
   $('next').onclick = () => step(1);
   $('playFolder').onclick = () => {
     const f = viewF(); if (isLocked(f)) return unlockFolder(f);
-    if (!f.items.length) return toast('이 폴더에 영상이 없어요');
+    if (!f.items.length) return toast('This folder is empty');
     state.playing = f.id; buildOrder(); playVideo(f.id, state.order[0]);
-    toast(`"${f.name}" 폴더 재생`);
+    toast(`Playing "${f.name}"`);
   };
-  $('repAll').onclick = () => { state.repeat = 'all'; saveSettings(); render(); toast('폴더 전체 반복'); };
-  $('repOne').onclick = () => { state.repeat = 'one'; saveSettings(); render(); toast('한 개 반복'); };
+  $('repAll').onclick = () => { state.repeat = 'all'; saveSettings(); render(); toast('Repeat whole folder'); };
+  $('repOne').onclick = () => { state.repeat = 'one'; saveSettings(); render(); toast('Repeat one'); };
   $('shuffle').onclick = () => {
     state.shuffle = !state.shuffle; buildOrder(); saveSettings(); render();
-    toast(state.shuffle ? '셔플 켜짐' : '셔플 꺼짐');
+    toast(state.shuffle ? 'Shuffle on' : 'Shuffle off');
   };
   $('setA').onclick = () => {
     if (!state.curId) return;
     state.a = media.currentTime;
     if (state.b != null && state.b <= state.a) state.b = null;
-    render(); toast('A 지점: ' + fmt(state.a));
+    render(); toast('Point A: ' + fmt(state.a));
   };
   $('setB').onclick = () => {
     if (!state.curId) return;
     if (state.a == null) state.a = 0;
-    if (media.currentTime <= state.a) return toast('B는 A보다 뒤여야 해요');
+    if (media.currentTime <= state.a) return toast('B must come after A');
     state.b = media.currentTime; media.currentTime = state.a;
-    render(); toast(`구간 반복 ${fmt(state.a)} ~ ${fmt(state.b)}`);
+    render(); toast(`Loop ${fmt(state.a)} ~ ${fmt(state.b)}`);
   };
-  $('clearAB').onclick = () => { state.a = state.b = null; render(); toast('구간 반복 해제'); };
+  $('clearAB').onclick = () => { state.a = state.b = null; render(); toast('Loop range off'); };
   $('rate').onchange = e => { media.playbackRate = parseFloat(e.target.value); };
+
+  function openClip(open) {
+    $('clipbar').classList.toggle('open', open);
+    $('clipToggle').classList.toggle('on', open);
+    $('clipToggle').setAttribute('aria-expanded', String(open));
+  }
+  $('clipToggle').onclick = () => {
+    if (!state.curId) return toast('Play something first');
+    openClip(!$('clipbar').classList.contains('open'));
+  };
+  $('clipCancel').onclick = () => { state.a = state.b = null; render(); openClip(false); };
 
   async function finishClip(clip, f) {
     state.videos.set(clip.id, clip);
     f.items.push(clip.id);
     if (f.id === state.playing) buildOrder();
     if (!isLocked(f)) { state.view = f.id; saveSettings(); }
-    render();
-    try { await saveVideo(clip); saveFolders(); toast(`"${f.name}"에 클립 저장: ${fmt(clip.start)}~${fmt(clip.end)}`); }
-    catch (e) { toast('클립 저장 실패'); }
+    state.a = state.b = null; openClip(false); render();
+    try { await saveVideo(clip); saveFolders(); toast(`Clip saved to "${f.name}": ${fmt(clip.start)}~${fmt(clip.end)}`); }
+    catch (e) { toast('Could not save clip'); }
   }
   $('clip').onclick = () => {
-    if (!state.curId) return toast('먼저 영상·음악을 재생하세요');
+    if (!state.curId) return toast('Play something first');
     const cur = state.videos.get(state.curId), src = sourceOf(cur);
     let start = state.a, end = state.b;
-    if (start == null && end == null) return toast('A·B로 구간을 먼저 정하세요 (A는 시작, B는 끝)');
+    if (start == null && end == null) return toast('Set the range with A and B first (A = start, B = end)');
     if (start == null) start = state.winStart || 0;
     if (end == null) end = (media.duration && isFinite(media.duration)) ? media.duration : (state.winEnd != null ? state.winEnd : start + 30);
-    if (end <= start) return toast('끝(B)이 시작(A)보다 뒤여야 해요');
-    const name = askName('클립 이름', cur.name + ' 클립'); if (!name) return;
+    if (end <= start) return toast('End (B) must be after start (A)');
+    const name = askName('Clip name', cur.name + ' clip'); if (!name) return;
     const clip = { id: uid(), name, clipOf: src.id, start, end, cover: null };
     const cur_f = viewF();
     const opts = state.folders.map(f => ({
-      label: (f.lock ? '🔒 ' : '📁 ') + f.name + (f === cur_f ? ' (지금 폴더)' : ''),
+      label: (f.lock ? '🔒 ' : '📁 ') + f.name + (f === cur_f ? ' (current)' : ''),
       run: () => finishClip(clip, f),
     }));
-    opts.push({ label: '➕ 새 플레이리스트 만들기', run: () => {
-      const n = askName('새 플레이리스트 이름', ''); if (!n) return;
+    opts.push({ label: '➕ New playlist', run: () => {
+      const n = askName('New playlist name', ''); if (!n) return;
       const nf = { id: uid(), name: n, items: [] };
       state.folders.push(nf); finishClip(clip, nf);
     } });
-    sheet(`"${name}" — 어느 플레이리스트에 넣을까요?`, opts);
+    sheet(`"${name}" — add to which playlist?`, opts);
   };
 
   // ---------- adding files ----------
@@ -1087,7 +1123,7 @@
     const f = viewF();
     if (isLocked(f)) return;
     let failed = 0;
-    toast(`${files.length}개 추가 중…`);
+    toast(`Adding ${files.length}…`);
     for (const file of files) {
       const kind = /^audio\//.test(file.type) ? 'audio'
         : /^video\//.test(file.type) ? 'video'
@@ -1098,8 +1134,8 @@
     }
     if (f.id === state.playing) buildOrder();
     saveFolders(); render();
-    if (failed) toast(`${failed}개는 저장 공간 부족으로 기기에 저장되지 못했어요 (이번 실행에서만 재생)`);
-    else toast(`"${f.name}"에 ${files.length}개 추가됨`);
+    if (failed) toast(`${failed} couldn’t be saved (not enough space) — this session only`);
+    else toast(`Added ${files.length} to "${f.name}"`);
     if (!state.curId) playVideo(f.id, f.items[0], false);
   };
 
@@ -1125,11 +1161,11 @@
       state.appLock = (sec && sec.app) || null;
       legacyOrder = (await metaGet('order')) || [];   // from the first version (no folders)
     } catch (e) {
-      db = null; toast('기기 저장소를 쓸 수 없어요. 영상은 이번 실행에서만 유지돼요.');
+      db = null; toast('Device storage unavailable — items last this session only.');
     }
     state.folders = Array.isArray(savedFolders) && savedFolders.length
       ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)), lock: f.lock || null, cover: f.cover || null }))
-      : [{ id: uid(), name: '기본 폴더', items: [] }];
+      : [{ id: uid(), name: 'Library', items: [] }];
     // any video not in a folder (e.g. from the first version) goes to the first folder
     const placed = new Set(state.folders.flatMap(f => f.items));
     const loose = [...state.videos.keys()].filter(id => !placed.has(id));
