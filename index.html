@@ -156,7 +156,7 @@
       <button id="playFolder">▶︎ 이 폴더 재생</button>
     </div>
     <div class="foot" id="foot"></div>
-    <input type="file" id="file" accept="video/*,audio/*" multiple>
+    <input type="file" id="file" accept="video/*,audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.oga,.opus,.aif,.aiff,.mp4,.m4v,.mov,.webm,.mkv" multiple>
     <input type="file" id="img" accept="image/*">
   </aside>
 </div>
@@ -180,7 +180,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v6 · 2026-12-01';
+  const VERSION = 'v7 · 2026-12-01';
   const $ = id => document.getElementById(id);
   const v = $('v'), a = $('a');
   let media = v;                 // the element currently in use (video or audio)
@@ -907,7 +907,7 @@
     for (const file of files) {
       const kind = /^audio\//.test(file.type) ? 'audio'
         : /^video\//.test(file.type) ? 'video'
-        : /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus)$/i.test(file.name) ? 'audio' : 'video';
+        : /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|aif|aiff)$/i.test(file.name) ? 'audio' : 'video';
       const it = { id: uid(), name: file.name.replace(/\.[^.]+$/, ''), blob: file, kind, cover: null };
       state.videos.set(it.id, it); f.items.push(it.id);
       try { await saveVideo(it); } catch (err) { failed++; }
