@@ -28,7 +28,7 @@
     .side { min-height: 360px; }
   }
   .stage { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .video-wrap { background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16/9;
+  .video-wrap { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16/9;
     display: flex; align-items: center; justify-content: center; }
   video { width: 100%; height: 100%; background: #000; }
   .empty { color: var(--muted); text-align: center; padding: 24px; }
@@ -62,6 +62,20 @@
     padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
   .toast.show { opacity: 1; }
   input[type=file] { display: none; }
+  /* audio / cover art */
+  .cover-view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(120% 120% at 50% 20%, #2a2f3c 0%, #14161c 70%); }
+  .cover-view[hidden] { display: none; }
+  .cover-art { position: relative; width: min(62%, 320px); aspect-ratio: 1; border-radius: 16px; overflow: hidden;
+    background: var(--panel2); box-shadow: 0 16px 40px #000a; display: flex; align-items: center; justify-content: center; }
+  .cover-art img { width: 100%; height: 100%; object-fit: cover; }
+  .cover-glyph { font-size: 64px; opacity: .5; }
+  audio#a { width: 100%; }
+  audio#a[hidden] { display: none; }
+  .thumb { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 8px; overflow: hidden; background: var(--panel2);
+    display: flex; align-items: center; justify-content: center; font-size: 20px; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .item .name { padding-left: 2px; }
   /* action sheet */
   .sheet-bg { position: fixed; inset: 0; background: #0009; display: flex; align-items: center; justify-content: center;
     padding: 16px; z-index: 10; }
@@ -94,9 +108,13 @@
 <div class="app">
   <section class="stage">
     <div class="video-wrap">
-      <div class="empty" id="empty"><b>＋ 영상 추가</b>를 눌러<br>아이패드에 있는 영상을 고르세요.</div>
+      <div class="empty" id="empty"><b>＋ 추가</b>를 눌러<br>아이패드에 있는 영상이나 음악을 고르세요.</div>
       <video id="v" playsinline controls hidden></video>
+      <div class="cover-view" id="coverView" hidden>
+        <div class="cover-art"><img id="coverImg" alt="" hidden><span class="cover-glyph" id="coverGlyph">🎵</span></div>
+      </div>
     </div>
+    <audio id="a" controls hidden></audio>
     <div class="now" id="now"></div>
     <div class="controls">
       <div class="group">
@@ -134,11 +152,12 @@
     </div>
     <ul class="list" id="list"></ul>
     <div class="side-actions">
-      <button class="primary" id="add">＋ 영상 추가</button>
+      <button class="primary" id="add">＋ 추가</button>
       <button id="playFolder">▶︎ 이 폴더 재생</button>
     </div>
     <div class="foot" id="foot"></div>
-    <input type="file" id="file" accept="video/*" multiple>
+    <input type="file" id="file" accept="video/*,audio/*" multiple>
+    <input type="file" id="img" accept="image/*">
   </aside>
 </div>
 <div class="sheet-bg" id="sheetBg" hidden><div class="sheet" id="sheet"></div></div>
@@ -161,9 +180,11 @@
 
 <script>
 (() => {
-  const VERSION = 'v5 · 2026-11-30';
+  const VERSION = 'v6 · 2026-12-01';
   const $ = id => document.getElementById(id);
-  const v = $('v');
+  const v = $('v'), a = $('a');
+  let media = v;                 // the element currently in use (video or audio)
+  const kindOf = it => it.kind || (it.blob && /^audio\//.test(it.blob.type) ? 'audio' : 'video');
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
   const state = {
     videos: new Map(),   // id -> {id, name, blob, url}
@@ -212,14 +233,14 @@
   const metaPut = (k, val) => tx(META, 'readwrite', s => s.put(val, k));
   const metaGet = k => tx(META, 'readonly', s => s.get(k));
 
-  const saveVideo = it => db ? dbPut({ id: it.id, name: it.name, blob: it.blob }) : Promise.resolve();
+  const saveVideo = it => db ? dbPut({ id: it.id, name: it.name, blob: it.blob, kind: kindOf(it), cover: it.cover || null }) : Promise.resolve();
   function saveFolders() {
-    if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items], lock: f.lock || null }))).catch(() => {});
+    if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items], lock: f.lock || null, cover: f.cover || null }))).catch(() => {});
   }
   function saveSettings() {
     try {
       localStorage.setItem('lp-settings', JSON.stringify({
-        repeat: state.repeat, shuffle: state.shuffle, rate: v.playbackRate, view: state.view,
+        repeat: state.repeat, shuffle: state.shuffle, rate: media.playbackRate, view: state.view,
       }));
     } catch (e) {}
   }
@@ -290,6 +311,86 @@
     const t = n.trim();
     if (!t) { toast('이름이 비어 있어요'); return null; }
     return t;
+  }
+
+  // ---------- cover art ----------
+  function trackCoverUrl(it) {
+    if (!it || !it.cover) return null;
+    if (!it._coverUrl) it._coverUrl = URL.createObjectURL(it.cover);
+    return it._coverUrl;
+  }
+  function folderCoverUrl(f) {
+    if (!f || !f.cover) return null;
+    if (!f._coverUrl) f._coverUrl = URL.createObjectURL(f.cover);
+    return f._coverUrl;
+  }
+  const displayCoverUrl = (it, f) => trackCoverUrl(it) || folderCoverUrl(f) || null;
+  function clearCoverUrl(o) { if (o && o._coverUrl) { URL.revokeObjectURL(o._coverUrl); o._coverUrl = null; } }
+
+  // pick an image file (resolves to a File or null)
+  let imgResolve = null;
+  $('img').onchange = e => { const f = e.target.files[0]; e.target.value = ''; const r = imgResolve; imgResolve = null; state.picking = false; r && r(f || null); };
+  $('img').addEventListener('cancel', () => { const r = imgResolve; imgResolve = null; state.picking = false; r && r(null); });
+  function pickImage() { return new Promise(res => { imgResolve = res; state.picking = true; $('img').click(); }); }
+
+  // downscale a cover so storage stays small
+  function shrinkImage(file, max = 640) {
+    return new Promise(res => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        if (scale === 1 && file.size < 400000) { URL.revokeObjectURL(url); return res(file); }
+        try {
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          c.toBlob(b => { URL.revokeObjectURL(url); res(b || file); }, 'image/jpeg', 0.85);
+        } catch (e) { URL.revokeObjectURL(url); res(file); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); res(file); };
+      img.src = url;
+    });
+  }
+  async function setTrackCover(id) {
+    const file = await pickImage(); if (!file) return;
+    const it = state.videos.get(id); if (!it) return;
+    it.cover = await shrinkImage(file); clearCoverUrl(it);
+    render(); if (state.curId === id) updateMediaSession();
+    try { await saveVideo(it); toast('커버를 지정했어요'); } catch (e) { toast('저장 실패: 공간이 부족할 수 있어요'); }
+  }
+  async function removeTrackCover(id) {
+    const it = state.videos.get(id); if (!it) return;
+    it.cover = null; clearCoverUrl(it); render(); if (state.curId === id) updateMediaSession();
+    try { await saveVideo(it); toast('커버를 제거했어요'); } catch (e) {}
+  }
+  async function setFolderCover(f) {
+    const file = await pickImage(); if (!file) return;
+    f.cover = await shrinkImage(file); clearCoverUrl(f);
+    saveFolders(); render(); updateMediaSession(); toast('앨범 커버를 지정했어요');
+  }
+  function removeFolderCover(f) {
+    f.cover = null; clearCoverUrl(f); saveFolders(); render(); updateMediaSession(); toast('앨범 커버를 제거했어요');
+  }
+
+  // ---------- lock-screen / control-center integration ----------
+  function updateMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    const it = state.curId && state.videos.get(state.curId), f = folder(state.playing);
+    if (!it) { navigator.mediaSession.metadata = null; return; }
+    const art = displayCoverUrl(it, f);
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: it.name, artist: f ? f.name : '', album: f ? f.name : '',
+        artwork: art ? [{ src: art, sizes: '512x512', type: (it.cover || (f && f.cover) || {}).type || 'image/jpeg' }] : [],
+      });
+    } catch (e) {}
+  }
+  if ('mediaSession' in navigator) {
+    const set = (k, fn) => { try { navigator.mediaSession.setActionHandler(k, fn); } catch (e) {} };
+    set('play', () => media.play().catch(() => {}));
+    set('pause', () => media.pause());
+    set('previoustrack', () => step(-1));
+    set('nexttrack', () => step(1));
   }
 
   // ---------- passwords (only a salted PBKDF2 hash is stored) ----------
@@ -365,7 +466,7 @@
   // app lock
   async function showAppLock() {
     if (!state.appLock) return;
-    v.pause();
+    media.pause();
     await askSecret({ title: '반복 플레이어', msg: '비밀번호를 입력해 주세요', cancel: false, forgot: forgotApp,
       verify: async pw => (await checkPw(pw, state.appLock)) || '비밀번호가 틀렸어요' });
   }
@@ -450,8 +551,10 @@
     saveFolders(); render();
   }
   function stopPlayback() {
-    v.pause(); v.removeAttribute('src'); v.load(); $('play').textContent = '▶︎';
+    [v, a].forEach(el => { el.pause(); el.removeAttribute('src'); el.load(); });
+    $('play').textContent = '▶︎';
     state.curId = null; state.playing = null; state.order = []; state.a = state.b = null;
+    updateMediaSession();
   }
   // Lock everything again (called when the app goes to the background)
   function relock() {
@@ -486,15 +589,18 @@
       list.innerHTML = '<li class="locked-folder"><div style="font-size:36px">🔒</div><div>잠긴 폴더예요</div><button class="primary" id="unlockBtn">비밀번호 입력</button></li>';
       $('unlockBtn').onclick = () => unlockFolder(f);
     } else if (!f.items.length) {
-      list.innerHTML = '<li class="list-empty">이 폴더는 비어 있어요.<br>아래 <b>＋ 영상 추가</b>로 넣거나, 다른 폴더의 영상을 ⋯ → 폴더 이동으로 옮겨 오세요.</li>';
+      list.innerHTML = '<li class="list-empty">이 폴더는 비어 있어요.<br>아래 <b>＋ 추가</b>로 넣거나, 다른 폴더의 항목을 ⋯ → 폴더 이동으로 옮겨 오세요.</li>';
     }
     if (!locked) f.items.forEach((id, i) => {
       const it = state.videos.get(id); if (!it) return;
       const li = document.createElement('li');
       li.className = 'item' + (id === state.curId ? ' cur' : '');
-      li.innerHTML = `<span class="idx">${i + 1}</span><span class="name"></span>
+      li.innerHTML = `<span class="idx">${i + 1}</span><span class="thumb"></span><span class="name"></span>
         <button data-a="up" title="위로">↑</button><button data-a="down" title="아래로">↓</button>
         <button data-a="more" title="더보기">⋯</button>`;
+      const thumb = li.querySelector('.thumb'), curl = displayCoverUrl(it, f);
+      if (curl) { const im = document.createElement('img'); im.src = curl; thumb.appendChild(im); }
+      else thumb.textContent = kindOf(it) === 'audio' ? '🎵' : '🎬';
       li.querySelector('.name').textContent = it.name;
       li.querySelector('.name').onclick = () => playVideo(state.view, id);
       li.querySelectorAll('button').forEach(b => b.onclick = () => itemAction(b.dataset.a, i));
@@ -513,12 +619,20 @@
     $('setA').classList.toggle('on', state.a != null);
     $('setB').classList.toggle('on', state.b != null);
     const cur = state.curId && state.videos.get(state.curId);
-    v.hidden = !cur; $('empty').hidden = !!cur;
-    $('empty').innerHTML = state.videos.size ? '목록에서 영상을 눌러 재생하세요.' : '<b>＋ 영상 추가</b>를 눌러<br>아이패드에 있는 영상을 고르세요.';
+    const curKind = cur ? kindOf(cur) : null, pf = folder(state.playing);
+    v.hidden = !(cur && curKind === 'video');
+    a.hidden = !(cur && curKind === 'audio');
+    $('coverView').hidden = !(cur && curKind === 'audio');
+    $('empty').hidden = !!cur;
+    $('empty').innerHTML = state.videos.size ? '목록에서 눌러 재생하세요.' : '<b>＋ 추가</b>를 눌러<br>아이패드의 영상·음악을 고르세요.';
+    if (cur && curKind === 'audio') {
+      const url = displayCoverUrl(cur, pf), im = $('coverImg'), g = $('coverGlyph');
+      if (url) { im.src = url; im.hidden = false; g.hidden = true; } else { im.hidden = true; g.hidden = false; }
+    }
     const now = $('now'); now.textContent = '';
     if (cur) {
-      now.textContent = '▶ ' + cur.name + ' ';
-      const sm = document.createElement('small'); sm.textContent = '· ' + (folder(state.playing)?.name ?? '');
+      now.textContent = (curKind === 'audio' ? '🎵 ' : '▶ ') + cur.name + ' ';
+      const sm = document.createElement('small'); sm.textContent = '· ' + (pf?.name ?? '');
       now.appendChild(sm);
     }
   }
@@ -531,6 +645,8 @@
     else if (a === 'more') {
       sheet(it.name, [
         { label: '✏️ 이름 바꾸기', run: () => renameVideo(id) },
+        { label: '🖼 커버 지정', run: () => setTrackCover(id) },
+        ...(it.cover ? [{ label: '🚫 커버 제거', run: () => removeTrackCover(id) }] : []),
         { label: '📁 다른 폴더로 이동', disabled: state.folders.length < 2, run: () => moveVideo(id) },
         { label: '🗑 삭제', danger: true, run: () => deleteVideo(id) },
       ]);
@@ -570,12 +686,13 @@
     for (const id of ids) {
       const it = state.videos.get(id);
       if (it && it.url) URL.revokeObjectURL(it.url);
+      clearCoverUrl(it);
       state.videos.delete(id);
       for (const f of state.folders) f.items = f.items.filter(x => x !== id);
       if (db) dbDel(id).catch(() => {});
     }
     if (ids.includes(state.curId)) {
-      state.curId = null; v.removeAttribute('src'); v.load();
+      state.curId = null; media.removeAttribute('src'); media.load();
       if (nextId && playingF && playingF.items.includes(nextId)) playVideo(playingF.id, nextId, false);
     }
     buildOrder(); saveFolders();
@@ -628,8 +745,10 @@
       ...lockOpts,
       { label: '✏️ 이 폴더 이름 바꾸기', run: () => {
           const n = askName('새 폴더 이름', f.name); if (!n) return;
-          f.name = n; saveFolders(); render(); toast('폴더 이름을 바꿨어요');
+          f.name = n; saveFolders(); render(); updateMediaSession(); toast('폴더 이름을 바꿨어요');
         } },
+      { label: '🖼 앨범 커버 지정', run: () => setFolderCover(f) },
+      ...(f.cover ? [{ label: '🚫 앨범 커버 제거', run: () => removeFolderCover(f) }] : []),
       { label: '↕️ 폴더 순서: 위로', disabled: state.folders.indexOf(f) === 0, run: () => moveFolder(-1) },
       { label: '↕️ 폴더 순서: 아래로', disabled: state.folders.indexOf(f) === state.folders.length - 1, run: () => moveFolder(1) },
       { label: '🔤 영상 이름순 정렬', disabled: f.items.length < 2, run: () => {
@@ -695,11 +814,14 @@
     const switched = state.playing !== folderId;
     state.playing = folderId; state.curId = id; state.a = state.b = null;
     if (switched) buildOrder();
-    v.src = urlFor(it);
-    v.playbackRate = parseFloat($('rate').value);
-    if (autoplay) v.play().catch(() => {});
+    const nextEl = kindOf(it) === 'audio' ? a : v;
+    if (media !== nextEl) { try { media.pause(); } catch (e) {} media.removeAttribute('src'); media.load(); }
+    media = nextEl;
+    media.src = urlFor(it);
+    media.playbackRate = parseFloat($('rate').value);
+    if (autoplay) media.play().catch(() => {});
     try { localStorage.setItem('lp-cur', JSON.stringify({ folder: folderId, id })); } catch (e) {}
-    render();
+    render(); updateMediaSession();
   }
   function step(dir) {
     if (!state.playing || !state.order.length) {
@@ -719,23 +841,28 @@
     playVideo(state.playing, state.order[pos]);
   }
 
-  v.addEventListener('ended', () => {
-    if (state.repeat === 'one' || state.order.length <= 1) { v.currentTime = state.a ?? 0; v.play(); }
-    else step(1);
+  [v, a].forEach(el => {
+    el.addEventListener('ended', () => {
+      if (el !== media) return;
+      if (state.repeat === 'one' || state.order.length <= 1) { media.currentTime = state.a ?? 0; media.play(); }
+      else step(1);
+    });
+    el.addEventListener('timeupdate', () => {
+      if (el !== media) return;
+      if (state.a != null && state.b != null && media.currentTime >= state.b) media.currentTime = state.a;
+    });
+    el.addEventListener('play', () => { if (el === media) { $('play').textContent = '⏸'; setPlayState('playing'); } });
+    el.addEventListener('pause', () => { if (el === media) { $('play').textContent = '▶︎'; setPlayState('paused'); } });
+    el.addEventListener('ratechange', saveSettings);
+    el.addEventListener('error', () => { if (el === media && state.curId) toast('이 파일은 재생할 수 없는 형식이에요'); });
   });
-  v.addEventListener('timeupdate', () => {
-    if (state.a != null && state.b != null && v.currentTime >= state.b) v.currentTime = state.a;
-  });
-  v.addEventListener('play', () => $('play').textContent = '⏸');
-  v.addEventListener('pause', () => $('play').textContent = '▶︎');
-  v.addEventListener('ratechange', saveSettings);
-  v.addEventListener('error', () => { if (state.curId) toast('이 영상은 재생할 수 없는 형식이에요'); });
+  function setPlayState(s) { if ('mediaSession' in navigator) try { navigator.mediaSession.playbackState = s; } catch (e) {} }
 
   $('play').onclick = () => {
     if (!state.curId) return step(1);
-    v.paused ? v.play() : v.pause();
+    media.paused ? media.play() : media.pause();
   };
-  $('prev').onclick = () => (v.currentTime > 3 ? (v.currentTime = 0) : step(-1));
+  $('prev').onclick = () => (media.currentTime > 3 ? (media.currentTime = 0) : step(-1));
   $('next').onclick = () => step(1);
   $('playFolder').onclick = () => {
     const f = viewF(); if (isLocked(f)) return unlockFolder(f);
@@ -751,19 +878,19 @@
   };
   $('setA').onclick = () => {
     if (!state.curId) return;
-    state.a = v.currentTime;
+    state.a = media.currentTime;
     if (state.b != null && state.b <= state.a) state.b = null;
     render(); toast('A 지점: ' + fmt(state.a));
   };
   $('setB').onclick = () => {
     if (!state.curId) return;
     if (state.a == null) state.a = 0;
-    if (v.currentTime <= state.a) return toast('B는 A보다 뒤여야 해요');
-    state.b = v.currentTime; v.currentTime = state.a;
+    if (media.currentTime <= state.a) return toast('B는 A보다 뒤여야 해요');
+    state.b = media.currentTime; media.currentTime = state.a;
     render(); toast(`구간 반복 ${fmt(state.a)} ~ ${fmt(state.b)}`);
   };
   $('clearAB').onclick = () => { state.a = state.b = null; render(); toast('구간 반복 해제'); };
-  $('rate').onchange = e => { v.playbackRate = parseFloat(e.target.value); };
+  $('rate').onchange = e => { media.playbackRate = parseFloat(e.target.value); };
 
   // ---------- adding files ----------
   $('add').onclick = () => { if (isLocked(viewF())) return; state.picking = true; $('file').click(); };
@@ -778,7 +905,10 @@
     let failed = 0;
     toast(`${files.length}개 추가 중…`);
     for (const file of files) {
-      const it = { id: uid(), name: file.name.replace(/\.[^.]+$/, ''), blob: file };
+      const kind = /^audio\//.test(file.type) ? 'audio'
+        : /^video\//.test(file.type) ? 'video'
+        : /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus)$/i.test(file.name) ? 'audio' : 'video';
+      const it = { id: uid(), name: file.name.replace(/\.[^.]+$/, ''), blob: file, kind, cover: null };
       state.videos.set(it.id, it); f.items.push(it.id);
       try { await saveVideo(it); } catch (err) { failed++; }
     }
@@ -803,7 +933,7 @@
       db = await openDB();
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       const recs = await dbAll();
-      for (const r of recs) state.videos.set(r.id, { id: r.id, name: r.name, blob: r.blob });
+      for (const r of recs) state.videos.set(r.id, { id: r.id, name: r.name, blob: r.blob, kind: r.kind || null, cover: r.cover || null });
       savedFolders = await metaGet('folders');
       const sec = await metaGet('security');
       state.appLock = (sec && sec.app) || null;
@@ -812,7 +942,7 @@
       db = null; toast('기기 저장소를 쓸 수 없어요. 영상은 이번 실행에서만 유지돼요.');
     }
     state.folders = Array.isArray(savedFolders) && savedFolders.length
-      ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)), lock: f.lock || null }))
+      ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)), lock: f.lock || null, cover: f.cover || null }))
       : [{ id: uid(), name: '기본 폴더', items: [] }];
     // any video not in a folder (e.g. from the first version) goes to the first folder
     const placed = new Set(state.folders.flatMap(f => f.items));
