@@ -80,6 +80,9 @@
   .markbar { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .28s ease, opacity .22s ease; }
   .markbar.open { max-height: 260px; opacity: 1; }
   .markbar-in { display: flex; flex-direction: column; gap: 8px; align-items: center; padding-top: 6px; }
+  .markbtns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  #markLoop.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .markitem.sel { outline: 2px solid var(--accent); }
   .marklist { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 560px; }
   .marklist:empty::after { content: "No bookmarks yet"; color: var(--muted); font-size: 13px; }
   .markitem { display: inline-flex; align-items: center; gap: 2px; background: var(--panel); border-radius: var(--chip); padding-left: 4px; }
@@ -189,6 +192,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 3.5h12l-2.5 4.5L18 12.5H6V3.5zM6 12.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 4l3 3-3 3M20 7H9a5 5 0 0 0-5 5M7 20l-3-3 3-3M4 17h11a5 5 0 0 0 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </defs></svg>
 <canvas id="snow" aria-hidden="true"></canvas>
 <div class="app">
@@ -246,7 +250,10 @@
       </div>
       <div class="markbar" id="markbar">
         <div class="markbar-in">
-          <button id="markAdd" class="primary ic-btn"><svg class="g ci"><use href="#i-flag"/></svg>Bookmark here</button>
+          <div class="markbtns">
+            <button id="markAdd" class="primary ic-btn"><svg class="g ci"><use href="#i-flag"/></svg>Bookmark here</button>
+            <button id="markLoop" class="ic-btn"><svg class="g ci"><use href="#i-loop"/></svg>Loop between 2</button>
+          </div>
           <ul class="marklist" id="markList"></ul>
         </div>
       </div>
@@ -290,7 +297,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v14 · 2026-12-06';
+  const VERSION = 'v15 · 2026-12-06';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -1168,6 +1175,24 @@
     renderMarks(); saveVideo(host).catch(() => {}); toast('Bookmark added');
   };
   function jumpMark(t) { if (state.curId) { try { media.currentTime = t; media.play().catch(() => {}); } catch (e) {} } }
+  let markLoopMode = false, markPick = null;
+  $('markLoop').onclick = () => {
+    const host = markHost();
+    if (!host || !(host.marks && host.marks.length >= 2)) return toast('Add at least 2 bookmarks first');
+    markLoopMode = !markLoopMode; markPick = null;
+    $('markLoop').classList.toggle('on', markLoopMode);
+    renderMarks();
+    toast(markLoopMode ? 'Tap two bookmarks to loop between them' : 'Loop pick off');
+  };
+  function pickMark(t) {
+    if (markPick == null) { markPick = t; renderMarks(); toast('Start set — tap the end bookmark'); return; }
+    if (Math.abs(t - markPick) < 0.05) return toast('Pick a different bookmark');
+    const aa = Math.min(markPick, t), bb = Math.max(markPick, t);
+    state.a = aa; state.b = bb; markPick = null; markLoopMode = false;
+    $('markLoop').classList.remove('on');
+    try { media.currentTime = aa; media.play().catch(() => {}); } catch (e) {}
+    render(); toast(`Looping ${fmt(aa)} ~ ${fmt(bb)}`);
+  }
   function deleteMark(id) {
     const host = markHost(); if (!host || !host.marks) return;
     host.marks = host.marks.filter(m => m.id !== id);
@@ -1190,10 +1215,11 @@
       const pos = Math.min(Math.max((m.t - s) / len, 0), 1);
       const tick = document.createElement('i'); tick.style.left = (pos * 100) + '%'; marksEl.appendChild(tick);
       const li = document.createElement('li'); li.className = 'markitem';
+      if (markPick != null && Math.abs(markPick - m.t) < 0.001) li.classList.add('sel');
       const jb = document.createElement('button'); jb.className = 'jump';
       const bt = document.createElement('b'); bt.textContent = fmt(m.t); jb.appendChild(bt);
       jb.appendChild(document.createTextNode(m.name || ''));
-      jb.onclick = () => jumpMark(m.t);
+      jb.onclick = () => { if (markLoopMode) pickMark(m.t); else jumpMark(m.t); };
       const mb = document.createElement('button'); mb.className = 'mmore'; mb.textContent = '⋯';
       mb.onclick = () => sheet(m.name || fmt(m.t), [
         { label: '✏️ Rename', run: () => renameMark(m.id) },
