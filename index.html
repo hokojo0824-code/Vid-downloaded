@@ -284,6 +284,7 @@
     <svg class="g lock-icon"><use href="#i-lock"/></svg>
     <h3 id="lockTitle"></h3>
     <p class="lock-msg" id="lockMsg"></p>
+    <button type="button" id="lockBio" class="primary" hidden>Unlock</button>
     <form id="lockForm">
       <input id="lockInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Password">
       <button class="primary" type="submit">OK</button>
@@ -297,7 +298,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v15 · 2026-12-06';
+  const VERSION = 'v16 · 2026-12-06';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -336,6 +337,7 @@
     order: [],           // play order of video ids in the playing folder
     a: null, b: null,
     appLock: null,       // {salt, hash} or null
+    bio: null,           // WebAuthn credential id (base64url) for Face ID / Touch ID, or null
     unlocked: new Set(), // folder ids unlocked until the app is left
     picking: false,      // file picker open (don't relock while choosing files)
   };
@@ -546,7 +548,39 @@
     return { salt: b64(salt), hash: b64(bits) };
   }
   const checkPw = async (pw, lock) => (await hashPw(pw, lock.salt)).hash === lock.hash;
-  const saveSecurity = () => db ? metaPut('security', { app: state.appLock }).catch(() => {}) : null;
+  const saveSecurity = () => db ? metaPut('security', { app: state.appLock, bio: state.bio }).catch(() => {}) : null;
+
+  // ---------- biometric unlock (WebAuthn platform authenticator: Face ID / Touch ID) ----------
+  const bioSupported = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+  function bioLabel() {
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return ios ? 'Face ID' : 'Touch ID';
+  }
+  const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  async function bioEnroll() {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: 'Loop Player' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'loop-player', displayName: 'Loop Player' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      timeout: 60000,
+    } });
+    if (!cred) throw new Error('no credential');
+    return b64u(cred.rawId);
+  }
+  async function bioVerify() {
+    if (!state.bio || !bioSupported()) return false;
+    try {
+      const assertion = await navigator.credentials.get({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [{ type: 'public-key', id: unb64u(state.bio) }],
+        userVerification: 'required', timeout: 60000,
+      } });
+      return !!assertion;
+    } catch (e) { return false; }
+  }
 
   // recovery code: 16 chars from an unambiguous alphabet, grouped as XXXX-XXXX-XXXX-XXXX
   const normCode = c => (c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -564,19 +598,31 @@
   }
 
   // Full-screen password prompt. verify(pw) returns true or an error message. Resolves pw or null.
-  function askSecret({ title, msg = '', cancel = true, forgot = null, verify = null }) {
+  function askSecret({ title, msg = '', cancel = true, forgot = null, verify = null, allowBio = false }) {
     return new Promise(resolve => {
-      const box = $('lock'), inp = $('lockInput'), m = $('lockMsg');
+      const box = $('lock'), inp = $('lockInput'), m = $('lockMsg'), bio = $('lockBio');
       $('lockTitle').textContent = title; m.textContent = msg; m.classList.remove('err');
       inp.value = '';
       $('lockCancel').hidden = !cancel; $('lockForgot').hidden = !forgot;
-      box.hidden = false; setTimeout(() => inp.focus(), 50);
+      const canBio = allowBio && state.bio && bioSupported();
+      bio.hidden = !canBio;
+      box.hidden = false; setTimeout(() => { if (!canBio) inp.focus(); }, 50);
       let busy = false;
       const done = val => {
         box.hidden = true; inp.blur();
-        $('lockForm').onsubmit = $('lockCancel').onclick = $('lockForgot').onclick = null;
+        $('lockForm').onsubmit = $('lockCancel').onclick = $('lockForgot').onclick = bio.onclick = null;
         resolve(val);
       };
+      if (canBio) {
+        bio.textContent = 'Unlock with ' + bioLabel();
+        bio.onclick = async () => {
+          if (busy) return; busy = true; bio.disabled = true;
+          const ok = await bioVerify();
+          busy = false; bio.disabled = false;
+          if (ok) return done('bio');
+          m.textContent = bioLabel() + ' failed — enter your password'; m.classList.add('err'); inp.focus();
+        };
+      }
       $('lockForm').onsubmit = async e => {
         e.preventDefault(); const pw = inp.value;
         if (!pw || busy) return;
@@ -609,7 +655,7 @@
   async function showAppLock() {
     if (!state.appLock) return;
     media.pause();
-    await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp,
+    await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp, allowBio: true,
       verify: async pw => (await checkPw(pw, state.appLock)) || 'Wrong password' });
   }
   function forgotApp() {
@@ -645,8 +691,16 @@
         state.appLock = l; saveSecurity(); toast('App password set');
       } }]);
     }
+    const bioOpts = !bioSupported() ? []
+      : !state.bio
+        ? [{ label: `👤 Enable ${bioLabel()} unlock`, run: async () => {
+            try { const id = await bioEnroll(); state.bio = id; saveSecurity(); toast(`${bioLabel()} enabled`); }
+            catch (e) { toast(`Could not enable ${bioLabel()}`); }
+          } }]
+        : [{ label: `🚫 Turn off ${bioLabel()} unlock`, run: () => { state.bio = null; saveSecurity(); toast(`${bioLabel()} turned off`); } }];
     sheet('App lock (on)', [
       { label: '🔒 Lock now', run: () => relock() },
+      ...bioOpts,
       { label: '🔑 Change app password', run: async () => {
           if (!await confirmCurrent('Change app password', state.appLock)) return;
           const l = await newSecret('App'); if (!l) return;
@@ -654,7 +708,7 @@
         } },
       { label: '🔓 Remove app password', danger: true, run: async () => {
           if (!await confirmCurrent('Remove app password', state.appLock)) return;
-          state.appLock = null; saveSecurity(); toast('App password removed');
+          state.appLock = null; state.bio = null; saveSecurity(); toast('App password removed');
         } },
     ]);
   };
@@ -662,7 +716,7 @@
   // folder lock
   async function unlockFolder(f) {
     if (!isLocked(f)) return true;
-    const ok = await askSecret({ title: f.name, msg: 'Enter the folder password', forgot: () => forgotFolder(f),
+    const ok = await askSecret({ title: f.name, msg: 'Enter the folder password', forgot: () => forgotFolder(f), allowBio: true,
       verify: async pw => (await checkPw(pw, f.lock)) || 'Wrong password' });
     if (!ok) return false;
     state.unlocked.add(f.id); render();
@@ -1308,6 +1362,7 @@
       savedFolders = await metaGet('folders');
       const sec = await metaGet('security');
       state.appLock = (sec && sec.app) || null;
+      state.bio = (sec && sec.bio) || null;
       legacyOrder = (await metaGet('order')) || [];   // from the first version (no folders)
     } catch (e) {
       db = null; toast('Device storage unavailable — items last this session only.');
