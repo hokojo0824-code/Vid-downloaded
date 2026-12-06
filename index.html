@@ -298,7 +298,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v16 · 2026-12-06';
+  const VERSION = 'v17 · 2026-12-06';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -378,6 +378,8 @@
     id: it.id, name: it.name, blob: it.blob || null, kind: it.kind || null, cover: it.cover || null,
     clipOf: it.clipOf || null, start: it.start ?? null, end: it.end ?? null, marks: it.marks || null,
   }) : Promise.resolve();
+  // bookmarks are saved on their own tiny record so adding one never rewrites the video blob
+  const saveMarks = it => { if (db) metaPut('marks:' + it.id, it.marks || null).catch(() => {}); };
   function saveFolders() {
     if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items], lock: f.lock || null, cover: f.cover || null }))).catch(() => {});
   }
@@ -1226,7 +1228,7 @@
     host.marks = host.marks || [];
     host.marks.push({ id: uid(), t: media.currentTime, name: '' });
     host.marks.sort((x, y) => x.t - y.t);
-    renderMarks(); saveVideo(host).catch(() => {}); toast('Bookmark added');
+    renderMarks(); saveMarks(host); toast('Bookmark added');
   };
   function jumpMark(t) { if (state.curId) { try { media.currentTime = t; media.play().catch(() => {}); } catch (e) {} } }
   let markLoopMode = false, markPick = null;
@@ -1250,13 +1252,13 @@
   function deleteMark(id) {
     const host = markHost(); if (!host || !host.marks) return;
     host.marks = host.marks.filter(m => m.id !== id);
-    renderMarks(); saveVideo(host).catch(() => {});
+    renderMarks(); saveMarks(host);
   }
   function renameMark(id) {
     const host = markHost(); if (!host || !host.marks) return;
     const m = host.marks.find(x => x.id === id); if (!m) return;
     const n = askName('Bookmark name', m.name || fmt(m.t)); if (n == null) return;
-    m.name = n; renderMarks(); saveVideo(host).catch(() => {});
+    m.name = n; renderMarks(); saveMarks(host);
   }
   function renderMarks() {
     const marksEl = $('marks'), list = $('markList');
@@ -1357,6 +1359,7 @@
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       const recs = await dbAll();
       for (const r of recs) state.videos.set(r.id, { id: r.id, name: r.name, blob: r.blob || null, kind: r.kind || null, cover: r.cover || null, clipOf: r.clipOf || null, start: r.start ?? null, end: r.end ?? null, marks: r.marks || null });
+      for (const [id, it] of state.videos) { const mk = await metaGet('marks:' + id); if (mk) it.marks = mk; }
       // drop clips whose source is gone
       for (const [id, it] of [...state.videos]) if (it.clipOf && !state.videos.has(it.clipOf)) { state.videos.delete(id); if (db) dbDel(id).catch(() => {}); }
       savedFolders = await metaGet('folders');
