@@ -298,7 +298,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v17 · 2026-12-06';
+  const VERSION = 'v18 · 2026-12-08';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -338,6 +338,7 @@
     a: null, b: null,
     appLock: null,       // {salt, hash} or null
     bio: null,           // WebAuthn credential id (base64url) for Face ID / Touch ID, or null
+    bioActive: false,    // a Face ID / Touch ID prompt is on screen
     unlocked: new Set(), // folder ids unlocked until the app is left
     picking: false,      // file picker open (don't relock while choosing files)
   };
@@ -347,7 +348,7 @@
 
   // ---------- IndexedDB (videos stored on device, survives app restarts) ----------
   const DB = 'loop-player', STORE = 'videos', META = 'meta';
-  let db = null;
+  let db = null, dbOK = false;   // dbOK: storage works on this device (db may be briefly null after sleep)
   function openDB() {
     return new Promise((res, rej) => {
       const r = indexedDB.open(DB, 1);
@@ -359,7 +360,10 @@
       r.onerror = () => rej(r.error);
     });
   }
-  function tx(store, mode, fn) {
+  // Safari closes IndexedDB connections when the Mac sleeps; reconnect once and retry.
+  function watchDB(d) { if (d) { d.onclose = () => { db = null; }; d.onversionchange = () => { try { d.close(); } catch (e) {} db = null; }; } return d; }
+  async function ensureDB() { if (!db) db = watchDB(await openDB()); return db; }
+  function txOnce(store, mode, fn) {
     return new Promise((res, rej) => {
       const t = db.transaction(store, mode);
       const out = fn(t.objectStore(store));
@@ -368,20 +372,30 @@
       t.onabort = () => rej(t.error);
     });
   }
+  async function tx(store, mode, fn) {
+    await ensureDB();
+    try { return await txOnce(store, mode, fn); }
+    catch (e) {
+      if (e && (e.name === 'InvalidStateError' || /clos/i.test(e.message || ''))) {
+        db = null; await ensureDB(); return txOnce(store, mode, fn);
+      }
+      throw e;
+    }
+  }
   const dbPut = rec => tx(STORE, 'readwrite', s => s.put(rec));
   const dbDel = id => tx(STORE, 'readwrite', s => s.delete(id));
   const dbAll = () => tx(STORE, 'readonly', s => s.getAll());
   const metaPut = (k, val) => tx(META, 'readwrite', s => s.put(val, k));
   const metaGet = k => tx(META, 'readonly', s => s.get(k));
 
-  const saveVideo = it => db ? dbPut({
+  const saveVideo = it => dbOK ? dbPut({
     id: it.id, name: it.name, blob: it.blob || null, kind: it.kind || null, cover: it.cover || null,
     clipOf: it.clipOf || null, start: it.start ?? null, end: it.end ?? null, marks: it.marks || null,
   }) : Promise.resolve();
   // bookmarks are saved on their own tiny record so adding one never rewrites the video blob
-  const saveMarks = it => { if (db) metaPut('marks:' + it.id, it.marks || null).catch(() => {}); };
+  const saveMarks = it => { if (dbOK) metaPut('marks:' + it.id, it.marks || null).catch(() => {}); };
   function saveFolders() {
-    if (db) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items], lock: f.lock || null, cover: f.cover || null }))).catch(() => {});
+    if (dbOK) metaPut('folders', state.folders.map(f => ({ id: f.id, name: f.name, items: [...f.items], lock: f.lock || null, cover: f.cover || null }))).catch(() => {});
   }
   function saveSettings() {
     try {
@@ -550,7 +564,7 @@
     return { salt: b64(salt), hash: b64(bits) };
   }
   const checkPw = async (pw, lock) => (await hashPw(pw, lock.salt)).hash === lock.hash;
-  const saveSecurity = () => db ? metaPut('security', { app: state.appLock, bio: state.bio }).catch(() => {}) : null;
+  const saveSecurity = () => dbOK ? metaPut('security', { app: state.appLock, bio: state.bio }).catch(() => {}) : null;
 
   // ---------- biometric unlock (WebAuthn platform authenticator: Face ID / Touch ID) ----------
   const bioSupported = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
@@ -607,30 +621,36 @@
       inp.value = '';
       $('lockCancel').hidden = !cancel; $('lockForgot').hidden = !forgot;
       const canBio = allowBio && state.bio && bioSupported();
-      bio.hidden = !canBio;
-      box.hidden = false; setTimeout(() => { if (!canBio) inp.focus(); }, 50);
-      let busy = false;
+      bio.hidden = !canBio; bio.disabled = false;
+      // On a computer always put the cursor in the password box; on touch devices only when there is no Face ID button
+      const touch = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+      box.hidden = false; setTimeout(() => { if (!canBio || !touch) inp.focus(); }, 50);
+      let pwBusy = false, bioBusy = false, finished = false;
       const done = val => {
-        box.hidden = true; inp.blur();
+        if (finished) return; finished = true;
+        box.hidden = true; inp.blur(); bio.disabled = false; state.bioActive = false;
         $('lockForm').onsubmit = $('lockCancel').onclick = $('lockForgot').onclick = bio.onclick = null;
         resolve(val);
       };
       if (canBio) {
         bio.textContent = 'Unlock with ' + bioLabel();
         bio.onclick = async () => {
-          if (busy) return; busy = true; bio.disabled = true;
-          const ok = await bioVerify();
-          busy = false; bio.disabled = false;
+          if (bioBusy) return; bioBusy = true; bio.disabled = true; state.bioActive = true;
+          // never let a stuck Touch ID / Face ID prompt block the screen: give up after 30s
+          const ok = await Promise.race([bioVerify(), new Promise(r => setTimeout(() => r(false), 30000))]);
+          bioBusy = false; bio.disabled = false;
+          setTimeout(() => { state.bioActive = false; }, 800);   // ignore the focus blip as the system prompt closes
+          if (finished) return;
           if (ok) return done('bio');
-          m.textContent = bioLabel() + ' failed — enter your password'; m.classList.add('err'); inp.focus();
+          m.textContent = bioLabel() + ' didn’t work — enter your password'; m.classList.add('err'); inp.focus();
         };
       }
       $('lockForm').onsubmit = async e => {
         e.preventDefault(); const pw = inp.value;
-        if (!pw || busy) return;
-        busy = true;
+        if (!pw || pwBusy) return;
+        pwBusy = true;
         const r = verify ? await verify(pw) : true;
-        busy = false;
+        pwBusy = false;
         if (r === true) return done(pw);
         m.textContent = r || 'Wrong password'; m.classList.add('err');
         inp.value = ''; inp.focus();
@@ -654,11 +674,16 @@
     verify: async pw => (await checkPw(pw, lock)) || 'Wrong password' });
 
   // app lock
+  let appLockOpen = false;
   async function showAppLock() {
     if (!state.appLock) return;
-    media.pause();
-    await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp, allowBio: true,
-      verify: async pw => (await checkPw(pw, state.appLock)) || 'Wrong password' });
+    try { media.pause(); } catch (e) {}
+    if (appLockOpen) return;            // already showing — don't stack a second lock screen
+    appLockOpen = true;
+    try {
+      await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp, allowBio: true,
+        verify: async pw => (await checkPw(pw, state.appLock)) || 'Wrong password' });
+    } finally { appLockOpen = false; }
   }
   function forgotApp() {
     sheet('Forgot your password?', [
@@ -696,8 +721,10 @@
     const bioOpts = !bioSupported() ? []
       : !state.bio
         ? [{ label: `👤 Enable ${bioLabel()} unlock`, run: async () => {
+            state.bioActive = true;
             try { const id = await bioEnroll(); state.bio = id; saveSecurity(); toast(`${bioLabel()} enabled`); }
             catch (e) { toast(`Could not enable ${bioLabel()}`); }
+            finally { setTimeout(() => { state.bioActive = false; }, 800); }
           } }]
         : [{ label: `🚫 Turn off ${bioLabel()} unlock`, run: () => { state.bio = null; saveSecurity(); toast(`${bioLabel()} turned off`); } }];
     sheet('App lock (on)', [
@@ -759,13 +786,16 @@
   function relock() {
     state.unlocked.clear();
     if (folder(state.playing)?.lock) stopPlayback();
-    closeSheet(); render();
+    if (!appLockOpen) { closeSheet(); render(); }
     if (state.appLock) showAppLock();
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && !state.picking) relock();
+    // the Face ID / Touch ID system prompt can briefly hide the page — that isn't "leaving the app"
+    if (document.visibilityState === 'hidden' && !state.picking && !state.bioActive) relock();
     if (document.visibilityState === 'visible') state.picking = false;
   });
+  // coming back from Mac sleep / back-forward cache: reconnect storage and redraw
+  window.addEventListener('pageshow', e => { if (e.persisted) { ensureDB().catch(() => {}); render(); } });
 
   // ---------- render ----------
   function render() {
@@ -901,7 +931,7 @@
       clearCoverUrl(it);
       state.videos.delete(id);
       for (const f of state.folders) f.items = f.items.filter(x => x !== id);
-      if (db) dbDel(id).catch(() => {});
+      if (dbOK) dbDel(id).catch(() => {});
     }
     if (ids.includes(state.curId)) {
       state.curId = null; media.removeAttribute('src'); media.load();
@@ -1355,20 +1385,20 @@
     } catch (e) {}
     let savedFolders = null, legacyOrder = [];
     try {
-      db = await openDB();
+      db = watchDB(await openDB()); dbOK = true;
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       const recs = await dbAll();
       for (const r of recs) state.videos.set(r.id, { id: r.id, name: r.name, blob: r.blob || null, kind: r.kind || null, cover: r.cover || null, clipOf: r.clipOf || null, start: r.start ?? null, end: r.end ?? null, marks: r.marks || null });
       for (const [id, it] of state.videos) { const mk = await metaGet('marks:' + id); if (mk) it.marks = mk; }
       // drop clips whose source is gone
-      for (const [id, it] of [...state.videos]) if (it.clipOf && !state.videos.has(it.clipOf)) { state.videos.delete(id); if (db) dbDel(id).catch(() => {}); }
+      for (const [id, it] of [...state.videos]) if (it.clipOf && !state.videos.has(it.clipOf)) { state.videos.delete(id); if (dbOK) dbDel(id).catch(() => {}); }
       savedFolders = await metaGet('folders');
       const sec = await metaGet('security');
       state.appLock = (sec && sec.app) || null;
       state.bio = (sec && sec.bio) || null;
       legacyOrder = (await metaGet('order')) || [];   // from the first version (no folders)
     } catch (e) {
-      db = null; toast('Device storage unavailable — items last this session only.');
+      db = null; dbOK = false; toast('Device storage unavailable — items last this session only.');
     }
     state.folders = Array.isArray(savedFolders) && savedFolders.length
       ? savedFolders.map(f => ({ id: f.id, name: f.name, items: f.items.filter(id => state.videos.has(id)), lock: f.lock || null, cover: f.cover || null }))
@@ -1399,10 +1429,18 @@
   init();
 
   if ('serviceWorker' in navigator) {
-    // When a new version takes over, reload once so the latest code runs.
+    // When a NEW version replaces an existing one, reload once so the latest code runs.
+    // Guards against reload loops (seen in Safari web apps on the Mac):
+    //  - only when this page was already controlled (a real update, not the first install)
+    //  - never twice within a minute, even across reloads
+    //  - not while the lock screen is waiting for a password
+    const hadController = !!navigator.serviceWorker.controller;
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloaded) return;
+      if (reloaded || !hadController || appLockOpen) return;
+      let last = 0; try { last = +sessionStorage.getItem('lp-reload') || 0; } catch (e) {}
+      if (Date.now() - last < 60000) return;
+      try { sessionStorage.setItem('lp-reload', String(Date.now())); } catch (e) {}
       reloaded = true; location.reload();
     });
     window.addEventListener('load', async () => {
