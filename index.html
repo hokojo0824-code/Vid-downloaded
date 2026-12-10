@@ -298,7 +298,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v18 · 2026-12-08';
+  const VERSION = 'v19 · 2026-12-10';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -680,10 +680,12 @@
     try { media.pause(); } catch (e) {}
     if (appLockOpen) return;            // already showing — don't stack a second lock screen
     appLockOpen = true;
+    let ok = null;
     try {
-      await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp, allowBio: true,
+      ok = await askSecret({ title: 'Loop Player', msg: 'Enter your password', cancel: false, forgot: forgotApp, allowBio: true,
         verify: async pw => (await checkPw(pw, state.appLock)) || 'Wrong password' });
     } finally { appLockOpen = false; }
+    if (ok) { markAwake(); if (!state.curId) resumeLast(); }
   }
   function forgotApp() {
     sheet('Forgot your password?', [
@@ -729,6 +731,7 @@
         : [{ label: `🚫 Turn off ${bioLabel()} unlock`, run: () => { state.bio = null; saveSecurity(); toast(`${bioLabel()} turned off`); } }];
     sheet('App lock (on)', [
       { label: '🔒 Lock now', run: () => relock() },
+      { label: `⏱ Lock when away: ${lockAfterLabel()}`, run: chooseLockAfter },
       ...bioOpts,
       { label: '🔑 Change app password', run: async () => {
           if (!await confirmCurrent('Change app password', state.appLock)) return;
@@ -748,7 +751,8 @@
     const ok = await askSecret({ title: f.name, msg: 'Enter the folder password', forgot: () => forgotFolder(f), allowBio: true,
       verify: async pw => (await checkPw(pw, f.lock)) || 'Wrong password' });
     if (!ok) return false;
-    state.unlocked.add(f.id); render();
+    state.unlocked.add(f.id); render(); markAwake();
+    if (!state.curId) resumeLast();
     return true;
   }
   function forgotFolder(f) {
@@ -784,16 +788,66 @@
   }
   // Lock everything again (called when the app goes to the background)
   function relock() {
+    savePos(true);
+    clearAwake();
     state.unlocked.clear();
     if (folder(state.playing)?.lock) stopPlayback();
     if (!appLockOpen) { closeSheet(); render(); }
     if (state.appLock) showAppLock();
   }
+
+  function chooseLockAfter() {
+    sheet('Lock when I’m away', LOCK_OPTS.map(([ms, name]) => ({
+      label: (ms === lockAfter ? '✓ ' : '') + name,
+      run: () => {
+        lockAfter = ms;
+        try { localStorage.setItem('lp-lockafter', String(ms)); } catch (e) {}
+        if (ms === 0) clearAwake(); else markAwake();
+        toast('Locks ' + name.toLowerCase());
+      },
+    })));
+  }
+
+  // ---------- lock grace period ----------
+  // Leaving the app briefly (or iPadOS closing it in the background) doesn't lock it again;
+  // it locks only after being away longer than the chosen time.
+  const LOCK_OPTS = [[0, 'Immediately'], [60000, 'After 1 minute'], [300000, 'After 5 minutes'], [900000, 'After 15 minutes']];
+  let lockAfter = 300000;
+  try { const la = localStorage.getItem('lp-lockafter'); if (la != null && LOCK_OPTS.some(o => o[0] === +la)) lockAfter = +la; } catch (e) {}
+  const lockAfterLabel = () => (LOCK_OPTS.find(o => o[0] === lockAfter) || LOCK_OPTS[2])[1];
+  const anyLock = () => !!state.appLock || state.folders.some(f => f.lock);
+  // remember "unlocked at this time" so a fresh start inside the grace period can skip the lock screen
+  function markAwake() {
+    if (appLockOpen || !anyLock() || lockAfter === 0) return;
+    try { localStorage.setItem('lp-awake', JSON.stringify({ t: Date.now(), unlocked: [...state.unlocked] })); } catch (e) {}
+  }
+  function clearAwake() { try { localStorage.removeItem('lp-awake'); } catch (e) {} }
+  function readAwake() {
+    try {
+      const w = JSON.parse(localStorage.getItem('lp-awake'));
+      if (w && lockAfter > 0 && Date.now() - w.t >= 0 && Date.now() - w.t < lockAfter) return w;
+    } catch (e) {}
+    return null;
+  }
+  setInterval(() => { if (document.visibilityState === 'visible') markAwake(); }, 20000);
+
+  let hiddenAt = null;
   document.addEventListener('visibilitychange', () => {
     // the Face ID / Touch ID system prompt can briefly hide the page — that isn't "leaving the app"
-    if (document.visibilityState === 'hidden' && !state.picking && !state.bioActive) relock();
-    if (document.visibilityState === 'visible') state.picking = false;
+    if (document.visibilityState === 'hidden') {
+      if (state.picking || state.bioActive) return;
+      savePos(true);
+      if (lockAfter === 0) { relock(); return; }
+      if (!appLockOpen) { markAwake(); hiddenAt = Date.now(); }
+    } else {
+      state.picking = false;
+      if (hiddenAt != null && Date.now() - hiddenAt >= lockAfter) relock();
+      else if (hiddenAt != null) markAwake();
+      hiddenAt = null;
+    }
   });
+  // keep the time the app was LEFT; don't refresh it when iPadOS closes an already-hidden app
+  window.addEventListener('pagehide', () => { savePos(true); if (hiddenAt == null) markAwake(); });
   // coming back from Mac sleep / back-forward cache: reconnect storage and redraw
   window.addEventListener('pageshow', e => { if (e.persisted) { ensureDB().catch(() => {}); render(); } });
 
@@ -972,6 +1026,7 @@
               if (state.playing === f.id) stopPlayback();
               render();
             } },
+          { label: `⏱ Lock when away: ${lockAfterLabel()}`, run: chooseLockAfter },
           { label: '🔑 Change folder password', run: async () => {
               if (!await confirmCurrent('Change folder password', f.lock)) return;
               const l = await newSecret('Folder'); if (!l) return;
@@ -1052,7 +1107,26 @@
     if (!m.url) m.url = URL.createObjectURL(m.blob);
     return m.url;
   }
-  function playVideo(folderId, id, autoplay = true) {
+  // ---------- resume: remember what was playing and where ----------
+  let lastPosSave = 0;
+  function savePos(force) {
+    if (!state.curId) return;
+    const now = Date.now(); if (!force && now - lastPosSave < 2000) return;
+    lastPosSave = now;
+    try { localStorage.setItem('lp-pos', JSON.stringify({ id: state.curId, t: media.currentTime || 0 })); } catch (e) {}
+  }
+  function resumeLast(autoplay = false) {
+    let last = null, pos = null;
+    try { last = JSON.parse(localStorage.getItem('lp-cur')); pos = JSON.parse(localStorage.getItem('lp-pos')); } catch (e) {}
+    const lf = last && folder(last.folder);
+    if (lf && !isLocked(lf) && lf.items.includes(last.id)) {
+      playVideo(last.folder, last.id, autoplay, pos && pos.id === last.id ? pos.t : null);
+      return true;
+    }
+    return false;
+  }
+
+  function playVideo(folderId, id, autoplay = true, startTime = null) {
     const it = state.videos.get(id); if (!it || isLocked(folder(folderId))) return;
     if (it.clipOf && !sourceOf(it)) return toast('The source of this clip is missing');
     const switched = state.playing !== folderId;
@@ -1066,8 +1140,17 @@
     const url = urlFor(it), sameSrc = media.src === url;
     if (!sameSrc) media.src = url;
     media.playbackRate = parseFloat($('rate').value);
-    const startAt = state.winStart || 0;
-    const seek = () => { try { if (startAt) media.currentTime = startAt; } catch (e) {} };
+    let startAt = state.winStart || 0;
+    const seek = () => {
+      let t = startAt;
+      if (startTime != null && isFinite(startTime)) {
+        const lo = state.winStart || 0, hi = state.winEnd != null ? state.winEnd : (isFinite(media.duration) ? media.duration : Infinity);
+        // resume where it was, unless that was the very end
+        if (startTime >= lo && startTime < hi - 2) t = startTime;
+      }
+      try { if (t) media.currentTime = t; } catch (e) {}
+      updateBar();
+    };
     if (media.readyState >= 1) seek();
     else media.addEventListener('loadedmetadata', seek, { once: true });
     if (autoplay) media.play().catch(() => {});
@@ -1106,8 +1189,8 @@
       else if (state.winEnd != null && media.currentTime >= state.winEnd) onItemEnd();
     });
     el.addEventListener('play', () => { if (el === media) { setPlayIcon(true); setPlayState('playing'); } });
-    el.addEventListener('pause', () => { if (el === media) { setPlayIcon(false); setPlayState('paused'); } });
-    el.addEventListener('timeupdate', () => { if (el === media) updateBar(); });
+    el.addEventListener('pause', () => { if (el === media) { setPlayIcon(false); setPlayState('paused'); savePos(true); } });
+    el.addEventListener('timeupdate', () => { if (el === media) { updateBar(); savePos(); } });
     el.addEventListener('loadedmetadata', () => { if (el === media) { updateBar(); renderMarks(); } });
     el.addEventListener('durationchange', () => { if (el === media) updateBar(); });
     el.addEventListener('ratechange', saveSettings);
@@ -1413,17 +1496,17 @@
     state.folders[0].items.push(...loose);
     if (loose.length || !savedFolders) saveFolders();
 
+    // reopened within the grace period (e.g. iPadOS closed the app in the background): stay unlocked
+    const awake = readAwake();
+    if (awake) for (const id of awake.unlocked || []) if (folder(id)) state.unlocked.add(id);
     state.view = folder(s.view) ? s.view : state.folders[0].id;
     render();
-    let last = null; try { last = JSON.parse(localStorage.getItem('lp-cur')); } catch (e) {}
-    const lf = last && folder(last.folder);
-    if (lf && !isLocked(lf) && lf.items.includes(last.id)) {
-      playVideo(last.folder, last.id, false);
-    } else {
+    if (!resumeLast(false)) {
       const f = state.folders.find(x => x.items.length && !isLocked(x));
       if (f) playVideo(f.id, f.items[0], false);
     }
-    if (state.appLock) showAppLock();
+    if (state.appLock && !awake) showAppLock();
+    else if (awake) markAwake();
     document.body.classList.remove('booting');
   }
   init();
