@@ -145,6 +145,11 @@
   .thumb { width: 42px; height: 42px; flex: 0 0 42px; border-radius: calc(var(--cover) - 6px); overflow: hidden; background: var(--panel2);
     display: flex; align-items: center; justify-content: center; color: var(--muted); padding: 11px; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb { position: relative; }
+  .thumb .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #0008; }
+  .thumb .prog[hidden] { display: none; }
+  .thumb .prog i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .item.cur .thumb .prog i { background: var(--accent-text); }
   .item.cur .thumb { background: var(--accent); color: var(--accent-text); }
   #snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
   .app { position: relative; z-index: 1; }
@@ -298,7 +303,7 @@
 
 <script>
 (() => {
-  const VERSION = 'v19 · 2026-12-10';
+  const VERSION = 'v20 · 2026-12-10';
   const $ = id => document.getElementById(id);
 
   // ---------- theme (Midnight default; Cocoa / Pine selectable) ----------
@@ -877,13 +882,15 @@
     if (!locked) f.items.forEach((id, i) => {
       const it = state.videos.get(id); if (!it) return;
       const li = document.createElement('li');
-      li.className = 'item' + (id === state.curId ? ' cur' : '');
+      li.className = 'item' + (id === state.curId ? ' cur' : ''); li.dataset.id = id;
       li.innerHTML = `<span class="idx">${i + 1}</span><span class="thumb"></span><span class="name"></span>
         <button data-a="up" title="Up">↑</button><button data-a="down" title="Down">↓</button>
         <button data-a="more" title="More">⋯</button>`;
       const thumb = li.querySelector('.thumb'), curl = displayCoverUrl(it, f);
       if (curl) { const im = document.createElement('img'); im.src = curl; thumb.appendChild(im); }
       else thumb.innerHTML = `<svg class="g"><use href="#i-${it.clipOf ? 'clip' : (kindOf(it) === 'audio' ? 'music' : 'film')}"/></svg>`;
+      const prog = document.createElement('span'); prog.className = 'prog'; prog.appendChild(document.createElement('i'));
+      thumb.appendChild(prog); paintProgress(prog, it);
       const nm = li.querySelector('.name'); nm.textContent = it.name;
       if (it.clipOf) {
         const r = document.createElement('small');
@@ -891,7 +898,7 @@
         r.textContent = `${fmt(it.start)}~${fmt(it.end)}`;
         nm.appendChild(r);
       }
-      nm.onclick = () => playVideo(state.view, id);
+      nm.onclick = () => playVideo(state.view, id, true, savedTime(id));
       li.querySelectorAll('button').forEach(b => b.onclick = () => itemAction(b.dataset.a, i));
       list.appendChild(li);
     });
@@ -986,7 +993,9 @@
       state.videos.delete(id);
       for (const f of state.folders) f.items = f.items.filter(x => x !== id);
       if (dbOK) dbDel(id).catch(() => {});
+      delete positions[id];
     }
+    storePositions();
     if (ids.includes(state.curId)) {
       state.curId = null; media.removeAttribute('src'); media.load();
       if (nextId && playingF && playingF.items.includes(nextId)) playVideo(playingF.id, nextId, false);
@@ -1108,19 +1117,43 @@
     return m.url;
   }
   // ---------- resume: remember what was playing and where ----------
-  let lastPosSave = 0;
+  // every item keeps its own "watched up to" point: { [id]: { t, d } }
+  let positions = {};
+  try { positions = JSON.parse(localStorage.getItem('lp-positions')) || {}; } catch (e) { positions = {}; }
+  const storePositions = () => { try { localStorage.setItem('lp-positions', JSON.stringify(positions)); } catch (e) {} };
+  let lastPosSave = 0, posReady = false;   // posReady: the new item has finished seeking, so its time is real
   function savePos(force) {
-    if (!state.curId) return;
+    if (!state.curId || !posReady) return;
     const now = Date.now(); if (!force && now - lastPosSave < 2000) return;
     lastPosSave = now;
-    try { localStorage.setItem('lp-pos', JSON.stringify({ id: state.curId, t: media.currentTime || 0 })); } catch (e) {}
+    const t = media.currentTime || 0, d = isFinite(media.duration) ? media.duration : 0;
+    positions[state.curId] = { t, d };
+    storePositions();
+    try { localStorage.setItem('lp-pos', JSON.stringify({ id: state.curId, t })); } catch (e) {}
+    updateItemProgress(state.curId);
+  }
+  function clearPos(id) { if (positions[id]) { delete positions[id]; storePositions(); updateItemProgress(id); } }
+  const savedTime = id => (positions[id] ? positions[id].t : null);
+  // 0..1 of how much of this item has been watched (clips measure inside their own range)
+  function watchedFraction(it) {
+    const p = positions[it.id]; if (!p) return 0;
+    if (it.clipOf) { const len = (it.end || 0) - (it.start || 0); return len > 0 ? (p.t - (it.start || 0)) / len : 0; }
+    return p.d > 0 ? p.t / p.d : 0;
+  }
+  function paintProgress(el, it) {
+    const fr = watchedFraction(it), show = fr > 0.01 && fr < 0.98;
+    el.hidden = !show; if (show) el.firstChild.style.width = (fr * 100).toFixed(1) + '%';
+  }
+  function updateItemProgress(id) {
+    const it = state.videos.get(id); if (!it) return;
+    const el = document.querySelector(`.item[data-id="${CSS.escape(id)}"] .prog`); if (el) paintProgress(el, it);
   }
   function resumeLast(autoplay = false) {
-    let last = null, pos = null;
-    try { last = JSON.parse(localStorage.getItem('lp-cur')); pos = JSON.parse(localStorage.getItem('lp-pos')); } catch (e) {}
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem('lp-cur')); } catch (e) {}
     const lf = last && folder(last.folder);
     if (lf && !isLocked(lf) && lf.items.includes(last.id)) {
-      playVideo(last.folder, last.id, autoplay, pos && pos.id === last.id ? pos.t : null);
+      playVideo(last.folder, last.id, autoplay, savedTime(last.id));
       return true;
     }
     return false;
@@ -1129,6 +1162,8 @@
   function playVideo(folderId, id, autoplay = true, startTime = null) {
     const it = state.videos.get(id); if (!it || isLocked(folder(folderId))) return;
     if (it.clipOf && !sourceOf(it)) return toast('The source of this clip is missing');
+    if (state.curId && state.curId !== id) savePos(true);   // remember where the previous item was left
+    posReady = false;
     const switched = state.playing !== folderId;
     state.playing = folderId; state.curId = id; state.a = state.b = null;
     state.winStart = it.clipOf ? (it.start || 0) : null;
@@ -1149,6 +1184,7 @@
         if (startTime >= lo && startTime < hi - 2) t = startTime;
       }
       try { if (t) media.currentTime = t; } catch (e) {}
+      posReady = true;
       updateBar();
     };
     if (media.readyState >= 1) seek();
@@ -1176,6 +1212,7 @@
   }
 
   function onItemEnd() {
+    if (state.curId && state.a == null) clearPos(state.curId);   // watched to the end
     if (state.repeat === 'one' || state.order.length <= 1) {
       media.currentTime = (state.a != null ? state.a : (state.winStart || 0));
       media.play().catch(() => {});
@@ -1496,6 +1533,8 @@
     state.folders[0].items.push(...loose);
     if (loose.length || !savedFolders) saveFolders();
 
+    // forget watch positions of items that no longer exist (only when storage actually loaded)
+    if (dbOK) { let pruned = false; for (const id of Object.keys(positions)) if (!state.videos.has(id)) { delete positions[id]; pruned = true; } if (pruned) storePositions(); }
     // reopened within the grace period (e.g. iPadOS closed the app in the background): stay unlocked
     const awake = readAwake();
     if (awake) for (const id of awake.unlocked || []) if (folder(id)) state.unlocked.add(id);
